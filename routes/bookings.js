@@ -1,4 +1,5 @@
 const express = require('express');
+const { validTurfId, validDate, blockedHours } = require('../utils/availability');
 const Turf = require('../models/Turf');
 const Booking = require('../models/Booking');
 const { quoteSlots } = require('../utils/slotPricing');
@@ -39,41 +40,67 @@ function calculateRefund(booking, rules) {
   };
 }
 
-router.post('/', async (req, res, next) => {
+async function validateCart(req, res, next) {
   try {
-    const { slots, teamName, captainName, paymentMode, splitShares } = req.body;
-    if (!Array.isArray(slots) || slots.length === 0) {
-      return res.status(400).json({ error: 'At least one slot is required' });
+    const { slots } = req.body || {};
+    const reject = (status, error) => res.status(status).json({ valid: false, error });
+    if (!Array.isArray(slots) || !slots.length || slots.length > 4) {
+      return reject(400, 'Select 1 to 4 consecutive hours.');
     }
+    const { turfId, date } = slots[0] || {};
+    if (!validTurfId(turfId) || !validDate(date)) return reject(400, 'Invalid turf or date.');
+    if (slots.some(s => s?.turfId !== turfId || s.date !== date ||
+        !Number.isInteger(s.hour) || s.hour < 6 || s.hour > 23)) {
+      return reject(400, 'Choose hourly slots from 06:00 to midnight on one turf and date.');
+    }
+    const hours = slots.map(s => s.hour).sort((a, b) => a - b);
+    if (new Set(hours).size !== hours.length) return reject(400, 'Duplicate slots are not allowed.');
+    if (hours.some((hour, i) => hour !== hours[0] + i)) {
+      return reject(400, 'Select consecutive hours without gaps.');
+    }
+    const turf = await Turf.findOne({ id: turfId, archived: { $ne: true } }).lean();
+    if (!turf) return reject(404, 'Venue not found.');
+    const [blocked, existing] = await Promise.all([
+      blockedHours(turfId, date),
+      Booking.find({
+        date, status: { $in: ['confirmed', 'split_pending'] },
+        // Older bookings only recorded the captain's name.
+        $or: [{ playerId: req.user._id }, { playerId: null, captainName: req.user.name }]
+      }, 'hour dailyPosition').lean()
+    ]);
+    for (const hour of hours) {
+      if (blocked.has(hour)) return reject(409, hour + ':00 is unavailable (' + blocked.get(hour).status + ').');
+      if (existing.some(b => b.hour === hour)) return reject(409, 'You already have a booking at ' + hour + ':00.');
+    }
+    if (existing.length + hours.length > 4) {
+      return reject(409, 'Daily limit is 4 hours. You already have ' + existing.length + ' booked.');
+    }
+    const positions = [1, 2, 3, 4].filter(n => !existing.some(b => b.dailyPosition === n));
+    req.cart = { date, positions, quote: quoteSlots(turf, hours) };
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
 
-    // Use authenticated user's info
+router.post('/validate', validateCart, (req, res) => {
+  const { quote } = req.cart;
+  res.json({ valid: true, totalPrice: quote.totalPayable, ...quote });
+});
+
+router.post('/', validateCart, async (req, res, next) => {
+  try {
+    const { teamName, paymentMode, splitShares } = req.body;
+    const { date, positions, quote } = req.cart;
     const user = req.user;
     const defaultTeam = user.teamName || user.name;
-    const defaultCaptain = user.name;
-    const groupCode = Math.floor(1000 + Math.random() * 9000);
-    const created = [];
-
-    for (let idx = 0; idx < slots.length; idx++) {
-      const slot = slots[idx];
-      const turf = await Turf.findOne({ id: slot.turfId }).lean();
-      if (!turf) {
-        return res.status(404).json({ error: `Turf ${slot.turfId} not found` });
-      }
-
-      const conflict = await Booking.findOne({
-        turfId: slot.turfId,
-        date: slot.date,
-        hour: Number(slot.hour),
-        status: { $nin: ['cancelled', 'rain_refunded'] }
-      }).lean();
-      if (conflict) {
-        return res.status(409).json({ error: `Slot ${slot.date} ${slot.hour}:00 is already booked` });
-      }
-
-      const { totalPayable: price, isPeak: peak } = quoteSlots(turf, [Number(slot.hour)]).items[0];
+    const groupCode = require('crypto').randomUUID();
+    const slots = quote.items;
+    const documents = slots.map((slot, idx) => {
+      const { totalPayable: price, isPeak: peak } = slot;
       const shares = paymentMode === 'split' ? Math.max(2, Number(splitShares || 4)) : 1;
       const perShare = Math.round(price / shares);
-      const cap = captainName || defaultCaptain;
+      const cap = user.name;
 
       const teammates = [];
       for (let i = 0; i < shares; i++) {
@@ -84,10 +111,12 @@ router.post('/', async (req, res, next) => {
         });
       }
 
-      const doc = await Booking.create({
+      return {
+        playerId: user._id,
+        dailyPosition: positions[idx],
         id: `BK-${groupCode}${slots.length > 1 ? `-${idx + 1}` : ''}`,
-        turfId: slot.turfId,
-        date: slot.date,
+        turfId: quote.turfId,
+        date,
         hour: Number(slot.hour),
         teamName: teamName || defaultTeam,
         captainName: cap,
@@ -99,13 +128,13 @@ router.post('/', async (req, res, next) => {
         splitPaidShares: 1,
         splitLink: paymentMode === 'split' ? `https://turfarena.app/pay/TA-${groupCode}` : '',
         teammates
-      });
-      created.push(doc.toObject());
-    }
-
+      };
+    });
+    const created = await Booking.db.transaction(session => Booking.insertMany(documents, { session }));
     const state = await getHydratedState();
     res.status(201).json({ created, state });
   } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Booking availability changed. Please refresh your selection.' });
     next(err);
   }
 });

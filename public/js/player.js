@@ -272,7 +272,7 @@
       ? `
         <div class="booking-dock">
           <div>
-            <strong>${selectedArray.length} slot${selectedArray.length > 1 ? 's' : ''} selected</strong>
+            <strong>${selectedArray.length} hour${selectedArray.length > 1 ? 's' : ''} selected</strong>
             <div class="text-sm muted">
               ${selectedArray.map((h) => S.formatHour(h)).join(', ')}
             </div>
@@ -280,7 +280,7 @@
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button class="btn btn-ghost btn-sm" id="clearSlotsBtn">Clear</button>
-            <button class="btn btn-primary" id="openBookModalBtn" disabled>Book / Create Split Link</button>
+            <button class="btn btn-primary" id="openBookModalBtn" disabled>Proceed to Booking</button>
           </div>
         </div>
       `
@@ -351,7 +351,13 @@
       btn.addEventListener('click', () => {
         const hour = Number(btn.dataset.hour);
         if (selectedHours.has(hour)) selectedHours.delete(hour);
-        else selectedHours.add(hour);
+        else {
+          if (selectedHours.size >= 4) return helpers.toast('Select at most 4 hours per day.', 'danger');
+          if (selectedHours.size && !selectedHours.has(hour - 1) && !selectedHours.has(hour + 1)) {
+            return helpers.toast('Select an adjacent hour or clear the selection.', 'danger');
+          }
+          selectedHours.add(hour);
+        }
         renderSlotGrid(container, helpers, venues, rows);
       });
     });
@@ -433,13 +439,24 @@
 
   async function loadQuote(container, turf, hours, button, helpers) {
     const output = container.querySelector('#slotQuote');
-    output.textContent = 'Getting quote…';
+    if (hours.some((hour, i) => hour !== hours[0] + i)) {
+      output.textContent = 'Select consecutive hours without gaps.';
+      return;
+    }
+    const date = S.getState().selectedDate;
+    const slots = hours.map(hour => ({ turfId: turf.id, date, hour }));
+    output.textContent = 'Checking availability…';
     try {
-      const query = new URLSearchParams({ turfId: turf.id, hours: hours.join(',') });
-      const response = await fetch('/api/slots/quote?' + query);
+      const response = await fetch('/api/bookings/validate', {
+        method: 'POST', headers: S.getAuthHeaders(), body: JSON.stringify({ slots })
+      });
       const quote = await response.json();
-      if (!response.ok || !Number.isFinite(quote.totalPayable)) throw new Error('Quote unavailable');
       if (!output.isConnected) return;
+      if (!response.ok) {
+        output.textContent = response.status === 401 ? 'Sign in to book slots.' : quote.error;
+        return;
+      }
+      if (!quote.valid || !Number.isFinite(quote.totalPayable)) throw new Error('Quote unavailable');
       output.innerHTML = priceBreakdown(quote);
       button.disabled = false;
       button.onclick = () => openBookingModal(turf, hours, quote, helpers);
@@ -505,19 +522,24 @@
       sharesWrap.style.display = modeSelect.value === 'split' ? 'flex' : 'none';
     });
 
-    document.getElementById('confirmBookingSubmit').addEventListener('click', () => {
+    document.getElementById('confirmBookingSubmit').addEventListener('click', async event => {
       const teamName = document.getElementById('bkTeamName').value.trim() || state.playerProfile.team;
       const paymentMode = modeSelect.value;
       const splitShares = Number(document.getElementById('bkShares').value);
       const slots = hours.map((h) => ({ turfId: turf.id, date: state.selectedDate, hour: h }));
-      const created = S.createBookings(slots, {
-        quote,
-        teamName,
-        captainName: state.playerProfile.name,
-        paymentMode,
-        splitShares
-      });
+      const submit = event.currentTarget;
+      submit.disabled = true;
+      let created;
+      try {
+        created = await S.createBookings(slots, { teamName, paymentMode, splitShares });
+      } catch (err) {
+        submit.disabled = false;
+        helpers.toast(err.message, 'danger');
+        helpers.rerender();
+        return;
+      }
       selectedHours.clear();
+      helpers.rerender();
       helpers.closeModal();
       helpers.toast(
         paymentMode === 'split'
