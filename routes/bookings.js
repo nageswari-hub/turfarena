@@ -4,6 +4,7 @@ const Booking = require('../models/Booking');
 const { quoteSlots } = require('../utils/slotPricing');
 const PlatformConfig = require('../models/PlatformConfig');
 const { getHydratedState, todayISO } = require('../utils/seed');
+const { simulatePayment } = require('../utils/paymentSimulator');
 
 const router = express.Router();
 
@@ -258,6 +259,45 @@ router.post('/:id/split-pay', async (req, res, next) => {
       updatedTeammates[targetIndex].paid = true;
     }
 
+    if (
+      req.body.transactionRef &&
+      Array.isArray(booking.paymentTransactions) &&
+      booking.paymentTransactions.some((tx) => tx.transactionRef === String(req.body.transactionRef))
+    ) {
+      return res.status(409).json({ error: 'Duplicate transaction reference' });
+    }
+
+    const simResult = simulatePayment({
+      amount: contribution,
+      outcome: req.body.simulatedOutcome || 'success'
+    });
+
+    const txRecord = {
+      transactionRef: simResult.transactionRef,
+      status: simResult.status,
+      amount: simResult.amount,
+      payerName: req.user ? req.user.name : ''
+    };
+
+    if (simResult.status !== 'success') {
+      const recorded = await Booking.findOneAndUpdate(
+        { id: bookingId, status: 'split_pending', __v: booking.__v },
+        {
+          $push: { paymentTransactions: txRecord },
+          $inc: { __v: 1 }
+        },
+        { new: true }
+      );
+      if (!recorded) {
+        return res.status(409).json({ error: 'Booking was updated concurrently; please retry' });
+      }
+      return res.status(simResult.status === 'pending' ? 202 : 402).json({
+        simulated: true,
+        transaction: simResult,
+        booking: recorded.toObject()
+      });
+    }
+
     const newPaidAmount = currentPaidAmount + contribution;
     const newPaidShares = updatedTeammates.filter((t) => t.paid).length;
     const isFullyPaid = newPaidAmount >= totalAmount;
@@ -275,6 +315,7 @@ router.post('/:id/split-pay', async (req, res, next) => {
           splitPaidShares: newPaidShares,
           status: newStatus
         },
+        $push: { paymentTransactions: txRecord },
         $inc: { __v: 1 }
       },
       { new: true }
