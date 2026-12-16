@@ -348,6 +348,146 @@ router.post('/:id/split-pay', async (req, res, next) => {
   }
 });
 
+router.get('/:id/transactions/:transactionRef', async (req, res, next) => {
+  try {
+    const booking = await Booking.findOne({ id: req.params.id }).lean();
+    if (!booking) return res.status(404).json({ error: 'Booking not found' });
+
+    const tx = Array.isArray(booking.paymentTransactions)
+      ? booking.paymentTransactions.find((t) => t.transactionRef === req.params.transactionRef)
+      : null;
+    if (!tx) return res.status(404).json({ error: 'Transaction not found' });
+
+    res.json({
+      bookingId: booking.id,
+      bookingStatus: booking.status,
+      transaction: tx
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/transactions/:transactionRef/retry', async (req, res, next) => {
+  try {
+    const booking = await Booking.findOne({ id: req.params.id });
+    if (!booking) return res.status(404).json({ error: 'Booking not found' });
+    if (booking.status === 'cancelled' || booking.status === 'rain_refunded') {
+      return res.status(400).json({ error: 'Booking is closed' });
+    }
+    if (booking.status === 'confirmed') {
+      return res.status(400).json({ error: 'Booking is already fully paid' });
+    }
+
+    const originalTx = Array.isArray(booking.paymentTransactions)
+      ? booking.paymentTransactions.find((t) => t.transactionRef === req.params.transactionRef)
+      : null;
+    if (!originalTx) return res.status(404).json({ error: 'Transaction not found' });
+
+    if (originalTx.status === 'success') {
+      return res.status(400).json({ error: 'Cannot retry a successful transaction' });
+    }
+    if (originalTx.status === 'pending') {
+      return res.status(409).json({
+        error: 'Transaction is still pending; check status instead of retrying'
+      });
+    }
+
+    const totalAmount = Number(booking.amount) || 0;
+    const currentPaidAmount = booking.teammates
+      .filter((t) => t.paid)
+      .reduce((acc, t) => acc + Number(t.amount || 0), 0);
+    const remainingAmount = Math.max(0, totalAmount - currentPaidAmount);
+
+    if (remainingAmount <= 0) {
+      return res.status(400).json({ error: 'Booking is already fully paid' });
+    }
+    const retryAmount = Number(originalTx.amount);
+    if (!Number.isFinite(retryAmount) || retryAmount <= 0 || retryAmount > remainingAmount) {
+      return res.status(400).json({
+        error: `Retry amount exceeds remaining balance (${remainingAmount})`
+      });
+    }
+
+    const simResult = simulatePayment({
+      amount: retryAmount,
+      outcome: req.body.simulatedOutcome || 'success'
+    });
+
+    const retryTxRecord = {
+      transactionRef: simResult.transactionRef,
+      status: simResult.status,
+      amount: simResult.amount,
+      payerName: req.user ? req.user.name : originalTx.payerName || ''
+    };
+
+    if (simResult.status !== 'success') {
+      const recorded = await Booking.findOneAndUpdate(
+        { id: booking.id, status: 'split_pending', __v: booking.__v },
+        {
+          $push: { paymentTransactions: retryTxRecord },
+          $inc: { __v: 1 }
+        },
+        { new: true }
+      );
+      if (!recorded) {
+        return res.status(409).json({ error: 'Booking was updated concurrently; please retry' });
+      }
+      return res.status(simResult.status === 'pending' ? 202 : 402).json({
+        simulated: true,
+        transaction: simResult,
+        booking: recorded.toObject()
+      });
+    }
+
+    const updatedTeammates = booking.teammates.map((t) => t.toObject());
+    const nextUnpaidIdx = updatedTeammates.findIndex((t) => !t.paid);
+    if (nextUnpaidIdx >= 0) {
+      updatedTeammates[nextUnpaidIdx].paid = true;
+      updatedTeammates[nextUnpaidIdx].amount = retryAmount;
+    } else {
+      updatedTeammates.push({
+        name: (req.user && req.user.name) || `Teammate #${updatedTeammates.length + 1}`,
+        paid: true,
+        amount: retryAmount
+      });
+    }
+
+    const newPaidAmount = currentPaidAmount + retryAmount;
+    const newPaidShares = updatedTeammates.filter((t) => t.paid).length;
+    const newStatus = newPaidAmount >= totalAmount ? 'confirmed' : 'split_pending';
+
+    const updated = await Booking.findOneAndUpdate(
+      { id: booking.id, status: 'split_pending', __v: booking.__v },
+      {
+        $set: {
+          teammates: updatedTeammates,
+          splitPaidShares: newPaidShares,
+          status: newStatus
+        },
+        $push: { paymentTransactions: retryTxRecord },
+        $inc: { __v: 1 }
+      },
+      { new: true }
+    );
+    if (!updated) {
+      return res.status(409).json({ error: 'Booking was updated concurrently; please retry' });
+    }
+
+    const state = await getHydratedState();
+    res.json({
+      simulated: true,
+      transaction: simResult,
+      booking: updated.toObject(),
+      paidAmount: newPaidAmount,
+      remainingAmount: Math.max(0, totalAmount - newPaidAmount),
+      state
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/:id/cancel', async (req, res, next) => {
   try {
     const booking = await Booking.findOne({ id: req.params.id });
