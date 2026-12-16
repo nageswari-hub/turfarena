@@ -18,7 +18,9 @@ const platformConfigSchema = new mongoose.Schema(
       partialRefundHours: { type: Number, default: 6 },
       partialRefundPercent: { type: Number, default: 50 },
       rainPolicy: { type: String, enum: ['wallet_100', 'original_100'], default: 'wallet_100' },
-      rainAutoRefund: { type: Boolean, default: true }
+      rainAutoRefund: { type: Boolean, default: true },
+      platformFeePercent: { type: Number, default: 0, min: 0 },
+      gstPercent: { type: Number, default: 0, min: 0 }
     },
     playerProfile: {
       name: { type: String, default: 'Arjun Kapoor' },

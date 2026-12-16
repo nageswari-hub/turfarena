@@ -5,6 +5,7 @@ const { quoteSlots } = require('../utils/slotPricing');
 const PlatformConfig = require('../models/PlatformConfig');
 const { getHydratedState, todayISO } = require('../utils/seed');
 const { simulatePayment } = require('../utils/paymentSimulator');
+const { calculateFeeAndGst } = require('../utils/pricingCalculator');
 
 const router = express.Router();
 
