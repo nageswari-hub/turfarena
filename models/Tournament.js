@@ -1,4 +1,4 @@
-Here is the resolved full code for `models/Tournament.js` (keeping all `matchEventSchema` fields from both `feat/match-event-logger` and `main`, and keeping default `_id` generation from `main` so event correction/deletion lookups via `match.events.id(...)` work):
+Here is the resolved full code for `models/Tournament.js`, keeping both `clock` (`feat/live-match-clock`) and `scoreHistory` (`main`):
 
 ```js
 const mongoose = require('mongoose');
@@ -47,6 +47,13 @@ const matchSchema = new mongoose.Schema(
     hour: { type: Number, required: true },
     nextMatchId: { type: String, default: null },
     nextSlot: { type: String, default: null },
+    clock: {
+      firstHalfStartedAt: { type: Date, default: null },
+      halfTimePausedAt: { type: Date, default: null },
+      secondHalfStartedAt: { type: Date, default: null },
+      completedAt: { type: Date, default: null },
+      accumulatedSeconds: { type: Number, default: 0 }
+    },
     scoreHistory: [
       {
         side: { type: String, enum: ['A', 'B'], required: true },
