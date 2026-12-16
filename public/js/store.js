@@ -384,6 +384,8 @@
     const prevTurf = state.selectedTurfId;
     state = {
       ...remote,
+      auth: state.auth,
+      playerProfile: state.auth ? state.playerProfile : remote.playerProfile,
       selectedDate: prevDate || remote.selectedDate,
       selectedTurfId: prevTurf || remote.selectedTurfId
     };
@@ -509,53 +511,15 @@
     };
   }
 
-  function createBookings(slots, { teamName, captainName, paymentMode, splitShares, quote }) {
-    const created = [];
-    const groupCode = Math.floor(1000 + Math.random() * 9000);
-
-    slots.forEach((slot, idx) => {
-      const turf = getTurf(slot.turfId);
-      const price = quote?.items[idx].totalPayable ?? getSlotPrice(turf, slot.hour);
-      const peak = isPeakHour(turf, slot.hour);
-      const id = `BK-${groupCode}${slots.length > 1 ? `-${idx + 1}` : ''}`;
-      const shares = paymentMode === 'split' ? Math.max(2, Number(splitShares || 4)) : 1;
-      const perShare = Math.round(price / shares);
-
-      const teammates = [];
-      for (let i = 0; i < shares; i++) {
-        teammates.push({
-          name: i === 0 ? `${captainName} (C)` : `Teammate #${i + 1}`,
-          paid: i === 0,
-          amount: i === shares - 1 ? price - perShare * (shares - 1) : perShare
-        });
-      }
-
-      const booking = {
-        id,
-        turfId: slot.turfId,
-        date: slot.date,
-        hour: Number(slot.hour),
-        teamName: teamName || state.playerProfile.team,
-        captainName: captainName || state.playerProfile.name,
-        amount: price,
-        isPeak: peak,
-        paymentMode,
-        status: paymentMode === 'split' ? 'split_pending' : 'confirmed',
-        splitTotalShares: shares,
-        splitPaidShares: 1,
-        splitLink: paymentMode === 'split' ? `https://turfarena.app/pay/TA-${groupCode}` : '',
-        teammates,
-        refundAmount: 0,
-        refundNote: ''
-      };
-
-      state.bookings.unshift(booking);
-      created.push(booking);
+  async function createBookings(slots, { holdId, teamName, teamId, paymentMode, splitShares }) {
+    const response = await fetch('/api/bookings', {
+      method: 'POST', headers: getAuthHeaders(),
+      body: JSON.stringify({ slots, holdId, teamName, teamId, paymentMode, splitShares })
     });
-
-    notify();
-    syncApi('/api/bookings', 'POST', { slots, teamName, captainName, paymentMode, splitShares });
-    return created;
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Booking failed.');
+    applyRemoteState(data.state);
+    return data.created;
   }
 
   function paySplitShare(bookingId, teammateIndex) {
@@ -784,10 +748,6 @@
     const peak = Number(updates.peakRate);
     const start = Number(updates.peakStart);
     const end = Number(updates.peakEnd);
-    const taxPercent = updates.taxPercent === '' ? null : Number(updates.taxPercent);
-    if (taxPercent != null && (!Number.isFinite(taxPercent) || taxPercent < 0 || taxPercent > 100)) {
-      throw new Error('Tax must be a percentage from 0 to 100.');
-    }
 
     if (!Number.isFinite(offPeak) || offPeak <= 0 || !Number.isFinite(peak) || peak <= 0) {
       throw new Error('Off-peak and peak rates must be greater than 0');
@@ -800,16 +760,19 @@
     }
 
     const turf = getTurf(turfId);
-    const pricing = {
+    Object.assign(turf, {
       offPeakRate: offPeak,
       peakRate: peak,
-      taxPercent,
       peakStart: start,
       peakEnd: end
-    };
-    Object.assign(turf, pricing);
+    });
     notify();
-    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}/pricing`, 'PUT', pricing);
+    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}/pricing`, 'PUT', {
+      offPeakRate: offPeak,
+      peakRate: peak,
+      peakStart: start,
+      peakEnd: end
+    });
   }
 
   function updateRules(newRules) {
@@ -1080,6 +1043,14 @@
     return state.tournament;
   }
 
+  function checkMatchConflict(payload) {
+    return syncApi('/api/tournament/matches/check-conflict', 'POST', payload);
+  }
+
+  function updateMatchSchedule(matchId, payload) {
+    return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/schedule`, 'PATCH', payload);
+  }
+
   function generateGroupStage(payload) {
     return syncApi('/api/tournament/generate-groups', 'POST', payload);
   }
@@ -1120,6 +1091,38 @@
 
   function undoMatchScore(matchId) {
     return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/score/undo`, 'POST', {});
+  }
+
+  function correctMatchEvent(matchId, eventId, payload) {
+    return syncApi(
+      `/api/tournament/matches/${encodeURIComponent(matchId)}/events/${encodeURIComponent(eventId)}`,
+      'PATCH',
+      payload
+    );
+  }
+
+  function deleteMatchEvent(matchId, eventId, reason) {
+    return syncApi(
+      `/api/tournament/matches/${encodeURIComponent(matchId)}/events/${encodeURIComponent(eventId)}`,
+      'DELETE',
+      { reason }
+    );
+  }
+
+  function recordTieBreakerAttempt(matchId, payload) {
+    return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/tiebreaker`, 'POST', payload);
+  }
+
+  function requestBulkSlots(payload) {
+    return syncApi('/api/tournament/bulk-slot-requests', 'POST', payload);
+  }
+
+  function decideBulkSlotRequest(requestId, status) {
+    return syncApi(`/api/owner/bulk-slot-requests/${encodeURIComponent(requestId)}`, 'PATCH', { status });
+  }
+
+  function fetchGroupStandings(tournamentId) {
+    return syncApi(`/api/tournaments/${encodeURIComponent(tournamentId)}/standings`, 'GET');
   }
 
   function updateMatchScore(matchId, side, delta) {
@@ -1429,8 +1432,16 @@
     qualifyAndGenerateKnockout,
     updateTeamApproval,
     updateTeamSeeds,
+    checkMatchConflict,
+    updateMatchSchedule,
     updateMatchScore,
     undoMatchScore,
+    correctMatchEvent,
+    deleteMatchEvent,
+    recordTieBreakerAttempt,
+    requestBulkSlots,
+    decideBulkSlotRequest,
+    fetchGroupStandings,
     setMatchStatus,
     addMatchEvent,
     finalizeMatch,
