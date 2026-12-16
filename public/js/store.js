@@ -1093,6 +1093,22 @@
     );
   }
 
+  function correctMatchEvent(matchId, eventId, payload) {
+    return syncApi(
+      `/api/tournament/matches/${encodeURIComponent(matchId)}/events/${encodeURIComponent(eventId)}`,
+      'PATCH',
+      payload
+    );
+  }
+
+  function deleteMatchEvent(matchId, eventId, reason) {
+    return syncApi(
+      `/api/tournament/matches/${encodeURIComponent(matchId)}/events/${encodeURIComponent(eventId)}`,
+      'DELETE',
+      { reason }
+    );
+  }
+
   function updateMatchScore(matchId, side, delta) {
     const m = state.tournament.matches.find((item) => item.id === matchId);
     if (!m || m.status === 'completed') return null;
@@ -1399,6 +1415,8 @@
     updateTeamApproval,
     updateTeamSeeds,
     updateMatchScore,
+    correctMatchEvent,
+    deleteMatchEvent,
     setMatchStatus,
     addMatchEvent,
     finalizeMatch,

@@ -5,9 +5,21 @@ const matchEventSchema = new mongoose.Schema(
     minute: { type: Number, required: true },
     team: { type: String, required: true },
     type: { type: String, required: true },
-    detail: { type: String, default: '' }
-  },
-  { _id: false }
+    detail: { type: String, default: '' },
+    deleted: { type: Boolean, default: false },
+    deletedBy: { type: String, default: null },
+    deletedAt: { type: Date, default: null },
+    deleteReason: { type: String, default: '' },
+    correctionHistory: [
+      {
+        _id: false,
+        originalEvent: { type: mongoose.Schema.Types.Mixed },
+        correctedBy: { type: String, required: true },
+        reason: { type: String, required: true },
+        timestamp: { type: Date, default: Date.now }
+      }
+    ]
+  }
 );
 
 const matchSchema = new mongoose.Schema(
