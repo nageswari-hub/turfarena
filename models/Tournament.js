@@ -1,3 +1,6 @@
+Here is the complete resolved `models/Tournament.js` keeping both `bulkSlotRequests` and `hybridConfig`:
+
+```js
 const mongoose = require('mongoose');
 
 const matchEventSchema = new mongoose.Schema(
@@ -39,6 +42,27 @@ const matchSchema = new mongoose.Schema(
     hour: { type: Number, required: true },
     nextMatchId: { type: String, default: null },
     nextSlot: { type: String, default: null },
+    stage: { type: String, enum: ['group', 'knockout'], default: 'knockout' },
+    groupName: { type: String, default: null },
+    tieBreaker: {
+      type: { type: String, enum: ['penalty_shootout', 'super_over', null], default: null },
+      scoreA: { type: Number, default: 0 },
+      scoreB: { type: Number, default: 0 },
+      wicketsA: { type: Number, default: 0 },
+      wicketsB: { type: Number, default: 0 },
+      suddenDeath: { type: Boolean, default: false },
+      winner: { type: String, default: '' },
+      attempts: [
+        {
+          _id: false,
+          round: { type: Number, required: true },
+          side: { type: String, enum: ['A', 'B'], required: true },
+          outcome: { type: String, required: true },
+          runs: { type: Number, default: 0 },
+          timestamp: { type: Date, default: Date.now }
+        }
+      ]
+    },
     events: [matchEventSchema]
   },
   { _id: false }
@@ -78,6 +102,10 @@ const tournamentSchema = new mongoose.Schema(
     name: { type: String, required: true },
     sport: { type: String, required: true },
     format: { type: Number, enum: [4, 8, 16], default: 8 },
+    status: { type: String, enum: ['active', 'completed'], default: 'active' },
+    champion: { type: String, default: '' },
+    completedAt: { type: Date, default: null },
+    finalMatchId: { type: String, default: null },
     turfId: { type: String, required: true },
     date: { type: String, required: true },
     rulebook: {
@@ -90,9 +118,40 @@ const tournamentSchema = new mongoose.Schema(
     },
     teams: [{ type: String }],
     registeredTeams: [registeredTeamSchema],
+    bulkSlotRequests: [
+      {
+        turfId: { type: String, required: true },
+        slots: [
+          {
+            _id: false,
+            date: { type: String, required: true },
+            hour: { type: Number, required: true, min: 0, max: 23 }
+          }
+        ],
+        status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
+        requestedBy: { type: String, default: 'admin' },
+        decidedBy: { type: String, default: null },
+        decidedAt: { type: Date, default: null },
+        note: { type: String, default: '' }
+      }
+    ],
+    hybridConfig: {
+      enabled: { type: Boolean, default: false },
+      groupCount: { type: Number, min: 2, max: 4, default: 2 },
+      qualifyPerGroup: { type: Number, min: 1, max: 4, default: 2 },
+      groups: [
+        {
+          _id: false,
+          name: { type: String, required: true },
+          teams: [{ type: String }]
+        }
+      ],
+      qualifiedTeams: [{ type: String }]
+    },
     matches: [matchSchema]
   },
   { timestamps: true }
 );
 
 module.exports = mongoose.model('Tournament', tournamentSchema);
+```

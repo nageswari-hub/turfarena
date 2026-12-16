@@ -5,9 +5,11 @@
     const rainCount = Object.values(state.slotOverrides).filter(
       (o) => o.status === 'rain_affected'
     ).length;
+    const pendingBulk = (state.tournament?.bulkSlotRequests || []).filter((r) => r.status === 'pending').length;
     return [
       { id: 'analytics', label: 'Venue Occupancy Analytics', badge: '' },
       { id: 'inventory', label: 'Slot Grid & Peak Pricing', badge: '' },
+      { id: 'bulk-approvals', label: 'Bulk Slot Approvals', badge: pendingBulk ? `${pendingBulk}` : '', badgeType: pendingBulk ? 'live' : '' },
       { id: 'rules', label: 'Cancellation & Rain Rules', badge: rainCount ? `${rainCount} rain` : '' },
       { id: 'venue', label: 'Venue Profile', badge: '' }
     ];
@@ -16,6 +18,8 @@
   function render(tab, container, helpers) {
     if (tab === 'inventory') {
       renderInventory(container, helpers);
+    } else if (tab === 'bulk-approvals') {
+      renderBulkApprovals(container, helpers);
     } else if (tab === 'rules') {
       renderRules(container, helpers);
     } else if (tab === 'venue') {
@@ -184,6 +188,73 @@
     `;
   }
 
+  function renderBulkApprovals(container, helpers) {
+    const state = S.getState();
+    const requests = state.tournament?.bulkSlotRequests || [];
+    container.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Bulk Tournament Slot Approval Queue</h2>
+            <p class="card-sub">Review multi-slot tournament requests from admins and approve or reject them.</p>
+          </div>
+        </div>
+        ${
+          requests.length === 0
+            ? '<div class="text-sm muted" style="padding:12px 0;">No bulk slot approval requests yet.</div>'
+            : `<div style="display:flex; flex-direction:column; gap:10px;">
+                ${requests
+                  .map((r) => {
+                    const reqId = r._id || r.id;
+                    const badgeClass =
+                      r.status === 'approved' ? 'badge-offpeak' : r.status === 'rejected' ? 'badge-live' : 'badge-booked';
+                    return `
+                      <div class="card" style="background:var(--bg-elevated); padding:12px 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                        <div>
+                          <div style="font-weight:700;">${S.escapeHTML(S.getTurf(r.turfId).name)}</div>
+                          <div class="text-sm muted">Slots: ${r.slots.map((s) => `${S.escapeHTML(s.date)} ${s.hour}:00`).join(', ')}</div>
+                          ${r.note ? `<div class="text-sm muted">Note: ${S.escapeHTML(r.note)}</div>` : ''}
+                          <div style="margin-top:6px;">
+                            <span class="badge ${badgeClass}">${S.escapeHTML(r.status.toUpperCase())}</span>
+                            ${r.decidedBy ? `<span class="text-sm muted" style="margin-left:8px;">By ${S.escapeHTML(r.decidedBy)}</span>` : ''}
+                          </div>
+                        </div>
+                        <div style="display:flex; gap:8px;">
+                          <button class="btn btn-primary btn-sm" data-bulk-approve="${S.escapeHTML(reqId)}" ${r.status !== 'pending' ? 'disabled' : ''}>Approve</button>
+                          <button class="btn btn-danger btn-sm" data-bulk-reject="${S.escapeHTML(reqId)}" ${r.status !== 'pending' ? 'disabled' : ''}>Reject</button>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>`
+        }
+      </div>
+    `;
+
+    container.querySelectorAll('[data-bulk-approve]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await S.decideBulkSlotRequest(btn.dataset.bulkApprove, 'approved');
+          helpers.toast('Bulk slot request approved and bookings confirmed!');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to approve request.', 'error');
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-bulk-reject]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await S.decideBulkSlotRequest(btn.dataset.bulkReject, 'rejected');
+          helpers.toast('Bulk slot request rejected.');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to reject request.', 'error');
+        }
+      });
+    });
+  }
+
   function renderInventory(container, helpers) {
     const state = S.getState();
     const turf = S.getTurf(state.selectedTurfId);
@@ -265,6 +336,10 @@
           <div class="field">
             <label>Peak Rate (₹/hr)</label>
             <input class="input" type="number" id="peakRateInput" value="${turf.peakRate}" />
+          </div>
+          <div class="field">
+            <label for="taxPercentInput">Tax (%)</label>
+            <input class="input" type="number" id="taxPercentInput" min="0" max="100" step="any" placeholder="Not configured" value="${turf.taxPercent ?? ''}" />
           </div>
           <div class="field">
             <label>Peak Start Hour (0–23)</label>
@@ -350,6 +425,7 @@
         S.updateTurfPricing(turf.id, {
           offPeakRate: container.querySelector('#offPeakRateInput').value,
           peakRate: container.querySelector('#peakRateInput').value,
+          taxPercent: container.querySelector('#taxPercentInput').value,
           peakStart: container.querySelector('#peakStartInput').value,
           peakEnd: container.querySelector('#peakEndInput').value
         });
