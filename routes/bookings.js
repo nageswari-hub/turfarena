@@ -1,18 +1,11 @@
 const express = require('express');
 const Turf = require('../models/Turf');
 const Booking = require('../models/Booking');
+const { isPeakHour, getSlotPrice } = require('../utils/slotPricing');
 const PlatformConfig = require('../models/PlatformConfig');
 const { getHydratedState, todayISO } = require('../utils/seed');
 
 const router = express.Router();
-
-function isPeakHour(turf, hour) {
-  return hour >= Number(turf.peakStart) && hour <= Number(turf.peakEnd);
-}
-
-function getSlotPrice(turf, hour) {
-  return isPeakHour(turf, hour) ? Number(turf.peakRate) : Number(turf.offPeakRate);
-}
 
 function calculateRefund(booking, rules) {
   const slotDateTime = new Date(`${booking.date}T${String(booking.hour).padStart(2, '0')}:00:00`);
