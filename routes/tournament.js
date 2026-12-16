@@ -64,8 +64,13 @@ router.post('/generate', async (req, res, next) => {
       .filter(Boolean)
       .slice(0, count);
 
-    while (pool.length < count) {
-      pool.push(`Wildcard FC ${pool.length + 1}`);
+    const rawPoolCount = pool.length;
+    const effectiveCount =
+      rawPoolCount <= 4 ? 4 : rawPoolCount <= 8 ? 8 : 16;
+    const byeCount = Math.max(0, effectiveCount - rawPoolCount);
+
+    while (pool.length < effectiveCount) {
+      pool.push('BYE');
     }
 
     if (shuffle) {
@@ -208,6 +213,23 @@ router.post('/generate', async (req, res, next) => {
           events: []
         }
       );
+    }
+
+    // Auto-advance teams receiving a BYE in Round 1 without fake scores
+    const matchById = new Map(matches.map((m) => [m.id, m]));
+    for (const m of matches) {
+      if (m.round === 1 && (m.teamA === 'BYE' || m.teamB === 'BYE')) {
+        const advancing = m.teamA === 'BYE' ? m.teamB : m.teamA;
+        if (advancing && advancing !== 'BYE') {
+          m.status = 'completed';
+          m.winner = advancing;
+          if (m.nextMatchId && matchById.has(m.nextMatchId)) {
+            const nextMatch = matchById.get(m.nextMatchId);
+            if (m.nextSlot === 'A') nextMatch.teamA = advancing;
+            if (m.nextSlot === 'B') nextMatch.teamB = advancing;
+          }
+        }
+      }
     }
 
     await Tournament.deleteMany({});
