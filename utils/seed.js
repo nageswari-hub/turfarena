@@ -3,6 +3,7 @@ const Booking = require('../models/Booking');
 const SlotOverride = require('../models/SlotOverride');
 const Tournament = require('../models/Tournament');
 const PlatformConfig = require('../models/PlatformConfig');
+const Venue = require('../models/Venue');
 
 function todayISO(offsetDays = 0) {
   const d = new Date();
@@ -24,6 +25,10 @@ function buildSeedPayload() {
         name: 'Pitch A — 7v7 FIFA Pro',
         surface: 'FIFA Quality Pro Turf',
         size: '7v7 Football',
+        dimensions: '60 × 40 m',
+        parking: true,
+        floodlights: true,
+        amenities: ['Changing rooms', 'Drinking water', 'Showers'],
         offPeakRate: 1400,
         peakRate: 2200,
         peakStart: 17,
@@ -34,6 +39,10 @@ function buildSeedPayload() {
         name: 'Pitch B — 5v5 Cage Arena',
         surface: 'High-Density Astro',
         size: '5v5 Football',
+        dimensions: '40 × 20 m',
+        parking: false,
+        floodlights: true,
+        amenities: ['Lockers', 'Drinking water'],
         offPeakRate: 1000,
         peakRate: 1600,
         peakStart: 17,
@@ -44,6 +53,10 @@ function buildSeedPayload() {
         name: 'Pitch C — Box Cricket Turf',
         surface: 'Dual-Tone ShockPad',
         size: '8v8 Box Cricket',
+        dimensions: '30 × 18 m',
+        parking: true,
+        floodlights: true,
+        amenities: ['Practice nets', 'Equipment rental'],
         offPeakRate: 1200,
         peakRate: 1900,
         peakStart: 18,
@@ -67,6 +80,17 @@ function buildSeedPayload() {
           { id: 'TXN-101', date: todayISO(-3), label: 'Rain Refund Credit (Pitch A)', amount: 1400 }
         ]
       }
+    },
+    venue: {
+      key: 'default',
+      complexName: 'TurfArena Sports Complex',
+      ownerName: 'Vikramaditya Rao',
+      contactPhone: '+91 98765 43210',
+      contactEmail: 'owner@turfarena.app',
+      address: 'Plot 14, Sports Hub Road, Madhapur, Hyderabad',
+      gstin: '36AABCT1234F1Z5',
+      openHour: 6,
+      closeHour: 23
     },
     slotOverrides: [
       {
@@ -336,7 +360,8 @@ async function resetDemoData() {
     Booking.deleteMany({}),
     SlotOverride.deleteMany({}),
     Tournament.deleteMany({}),
-    PlatformConfig.deleteMany({})
+    PlatformConfig.deleteMany({}),
+    Venue.deleteMany({})
   ]);
 
   await Turf.insertMany(seed.turfs);
@@ -344,17 +369,19 @@ async function resetDemoData() {
   await SlotOverride.insertMany(seed.slotOverrides);
   await Tournament.create(seed.tournament);
   await PlatformConfig.create(seed.config);
+  await Venue.create(seed.venue);
 }
 
 async function getHydratedState() {
   await ensureSeeded();
 
-  const [turfs, bookings, overrides, tournament, config] = await Promise.all([
-    Turf.find({}).sort({ id: 1 }).lean(),
+  const [turfs, bookings, overrides, tournament, config, venue] = await Promise.all([
+    Turf.find({ archived: { $ne: true } }).sort({ id: 1 }).lean(),
     Booking.find({}).sort({ createdAt: -1 }).lean(),
     SlotOverride.find({}).lean(),
     Tournament.findOne({}).sort({ updatedAt: -1 }).lean(),
-    PlatformConfig.findOne({ key: 'default' }).lean()
+    PlatformConfig.findOne({ key: 'default' }).lean(),
+    Venue.findOne({ key: 'default' }).lean()
   ]);
 
   const slotOverrides = {};
@@ -370,7 +397,8 @@ async function getHydratedState() {
     slotOverrides,
     tournament,
     rules: config.rules,
-    playerProfile: config.playerProfile
+    playerProfile: config.playerProfile,
+    venue: venue || buildSeedPayload().venue
   };
 }
 

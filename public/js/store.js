@@ -89,6 +89,16 @@
         rainPolicy: 'wallet_100',
         rainAutoRefund: true
       },
+      venue: {
+        complexName: 'TurfArena Sports Complex',
+        ownerName: 'Vikramaditya Rao',
+        contactPhone: '+91 98765 43210',
+        contactEmail: 'owner@turfarena.app',
+        address: 'Plot 14, Sports Hub Road, Madhapur, Hyderabad',
+        gstin: '36AABCT1234F1Z5',
+        openHour: 6,
+        closeHour: 23
+      },
       slotOverrides: {
         [`turf-b_${today}_14`]: { status: 'maintenance', note: 'Infill brushing & floodlight check' }
       },
@@ -690,16 +700,115 @@
     return totalRefunded;
   }
 
-  function updateTurfPricing(turfId, updates) {
+  function updateVenueProfile(updates) {
+    const open = Number(updates.openHour);
+    const close = Number(updates.closeHour);
+    if (!Number.isInteger(open) || !Number.isInteger(close) || open < 0 || close > 23 || open >= close) {
+      throw new Error('Operating hours must satisfy 0 <= openHour < closeHour <= 23');
+    }
+    state.venue = {
+      ...(state.venue || {}),
+      complexName: String(updates.complexName || '').trim(),
+      ownerName: String(updates.ownerName || '').trim(),
+      contactPhone: String(updates.contactPhone || '').trim(),
+      contactEmail: String(updates.contactEmail || '').trim(),
+      address: String(updates.address || '').trim(),
+      gstin: String(updates.gstin || '').trim(),
+      openHour: open,
+      closeHour: close
+    };
+    notify();
+    syncApi('/api/owner/venue', 'PUT', state.venue);
+  }
+
+  function getOperatingHours() {
+    const open = Math.max(0, Math.min(22, Number(state.venue?.openHour ?? 6)));
+    const close = Math.max(open + 1, Math.min(23, Number(state.venue?.closeHour ?? 23)));
+    return Array.from({ length: close - open + 1 }, (_, i) => i + open);
+  }
+
+  function createTurf({ name, surface, size, offPeakRate, peakRate, peakStart, peakEnd }) {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) throw new Error('Pitch name is required');
+    const offPeak = Number(offPeakRate) || 1200;
+    const peak = Math.max(offPeak, Number(peakRate) || 1800);
+    const turf = {
+      id: `turf-${Date.now().toString(36)}`,
+      name: trimmed,
+      surface: String(surface || 'FIFA Quality Turf').trim(),
+      size: String(size || '7v7 Football').trim(),
+      offPeakRate: offPeak,
+      peakRate: peak,
+      peakStart: Number(peakStart ?? 17),
+      peakEnd: Number(peakEnd ?? 22)
+    };
+    state.turfs.push(turf);
+    state.selectedTurfId = turf.id;
+    notify();
+    syncApi('/api/owner/turfs', 'POST', turf);
+    return turf;
+  }
+
+  function updateTurf(turfId, { name, surface, size }) {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) throw new Error('Pitch name is required');
     const turf = getTurf(turfId);
     Object.assign(turf, {
-      offPeakRate: Number(updates.offPeakRate),
-      peakRate: Number(updates.peakRate),
-      peakStart: Number(updates.peakStart),
-      peakEnd: Number(updates.peakEnd)
+      name: trimmed,
+      surface: String(surface || turf.surface).trim(),
+      size: String(size || turf.size).trim()
     });
     notify();
-    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}/pricing`, 'PUT', updates);
+    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}`, 'PUT', {
+      name: turf.name,
+      surface: turf.surface,
+      size: turf.size
+    });
+    return turf;
+  }
+
+  function archiveTurf(turfId) {
+    if (state.turfs.length <= 1) {
+      throw new Error('At least one active pitch must remain');
+    }
+    state.turfs = state.turfs.filter((t) => t.id !== turfId);
+    if (state.selectedTurfId === turfId) {
+      state.selectedTurfId = state.turfs[0].id;
+    }
+    notify();
+    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}`, 'DELETE');
+  }
+
+  function updateTurfPricing(turfId, updates) {
+    const offPeak = Number(updates.offPeakRate);
+    const peak = Number(updates.peakRate);
+    const start = Number(updates.peakStart);
+    const end = Number(updates.peakEnd);
+
+    if (!Number.isFinite(offPeak) || offPeak <= 0 || !Number.isFinite(peak) || peak <= 0) {
+      throw new Error('Off-peak and peak rates must be greater than 0');
+    }
+    if (peak < offPeak) {
+      throw new Error('Peak rate must be >= off-peak rate');
+    }
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > 23 || start > end) {
+      throw new Error('Peak hours must be integers in 0–23 with start <= end');
+    }
+
+    const turf = getTurf(turfId);
+    Object.assign(turf, {
+      offPeakRate: offPeak,
+      peakRate: peak,
+      peakStart: start,
+      peakEnd: end
+    });
+    notify();
+    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}/pricing`, 'PUT', {
+      offPeakRate: offPeak,
+      peakRate: peak,
+      peakStart: start,
+      peakEnd: end
+    });
   }
 
   function updateRules(newRules) {
@@ -714,8 +823,8 @@
     syncApi('/api/owner/rules', 'PUT', newRules);
   }
 
-  function generateBracket({ name, sport, format, turfId, date, teams, shuffle }) {
-    const count = Number(format) === 4 ? 4 : 8;
+  function generateBracket({ name, sport, format, turfId, date, teams, shuffle, rulebook }) {
+    const count = Number(format) === 16 ? 16 : Number(format) === 4 ? 4 : 8;
     let pool = teams
       .map((t) => t.trim())
       .filter(Boolean)
@@ -786,6 +895,62 @@
           nextSlot: null,
           events: []
         }
+      );
+    } else if (count === 16) {
+      const r16Pairs = [
+        [pool[0], pool[15]],
+        [pool[7], pool[8]],
+        [pool[3], pool[12]],
+        [pool[4], pool[11]],
+        [pool[1], pool[14]],
+        [pool[6], pool[9]],
+        [pool[2], pool[13]],
+        [pool[5], pool[10]]
+      ];
+      for (let i = 0; i < 8; i++) {
+        matches.push({
+          id: `M-R16-${i + 1}`,
+          round: 1,
+          roundLabel: 'Round of 16',
+          matchNo: i + 1,
+          teamA: r16Pairs[i][0],
+          teamB: r16Pairs[i][1],
+          scoreA: 0,
+          scoreB: 0,
+          status: 'scheduled',
+          winner: '',
+          turfId,
+          date,
+          hour: 10 + i,
+          nextMatchId: `M-QF${Math.floor(i / 2) + 1}`,
+          nextSlot: i % 2 === 0 ? 'A' : 'B',
+          events: []
+        });
+      }
+      for (let i = 0; i < 4; i++) {
+        matches.push({
+          id: `M-QF${i + 1}`,
+          round: 2,
+          roundLabel: 'Quarterfinals',
+          matchNo: 9 + i,
+          teamA: `TBD (R16-${i * 2 + 1})`,
+          teamB: `TBD (R16-${i * 2 + 2})`,
+          scoreA: 0,
+          scoreB: 0,
+          status: 'scheduled',
+          winner: '',
+          turfId,
+          date,
+          hour: 18 + i,
+          nextMatchId: i < 2 ? 'M-SF1' : 'M-SF2',
+          nextSlot: i % 2 === 0 ? 'A' : 'B',
+          events: []
+        });
+      }
+      matches.push(
+        { id: 'M-SF1', round: 3, roundLabel: 'Semifinals', matchNo: 13, teamA: 'TBD (QF1)', teamB: 'TBD (QF2)', scoreA: 0, scoreB: 0, status: 'scheduled', winner: '', turfId, date, hour: 22, nextMatchId: 'M-FIN', nextSlot: 'A', events: [] },
+        { id: 'M-SF2', round: 3, roundLabel: 'Semifinals', matchNo: 14, teamA: 'TBD (QF3)', teamB: 'TBD (QF4)', scoreA: 0, scoreB: 0, status: 'scheduled', winner: '', turfId, date, hour: 22, nextMatchId: 'M-FIN', nextSlot: 'B', events: [] },
+        { id: 'M-FIN', round: 4, roundLabel: 'Championship Final', matchNo: 15, teamA: 'TBD (SF1)', teamB: 'TBD (SF2)', scoreA: 0, scoreB: 0, status: 'scheduled', winner: '', turfId, date, hour: 23, nextMatchId: null, nextSlot: null, events: [] }
       );
     } else {
       const qfHours = [15, 16, 17, 18];
@@ -867,13 +1032,19 @@
       );
     }
 
+    const defaultRulebook = String(sport || '').toLowerCase().includes('cricket')
+      ? { halfDuration: 20, maxSquadSize: 8, scoringType: 'runs' }
+      : { halfDuration: 45, maxSquadSize: 11, scoringType: 'goals' };
+    const resolvedRulebook = rulebook || defaultRulebook;
+
     state.tournament = {
       id: `TRN-${Math.floor(1000 + Math.random() * 9000)}`,
       name: name || 'TurfArena Open Cup',
-      sport: sport || '7v7 Football',
+      sport: sport || 'Football',
       format: count,
       turfId,
       date,
+      rulebook: resolvedRulebook,
       teams: pool,
       matches
     };
@@ -885,6 +1056,7 @@
       format: count,
       turfId,
       date,
+      rulebook: resolvedRulebook,
       teams: pool,
       shuffle: false
     });
@@ -903,6 +1075,21 @@
       `/api/tournaments/${encodeURIComponent(tournamentId)}/teams/${encodeURIComponent(teamId)}`,
       'PATCH',
       { status, paidEntry }
+    );
+  }
+
+  function updateTeamSeeds(tournamentId, orderedTeams) {
+    const list = state.tournament.registeredTeams || [];
+    const seedMap = new Map(orderedTeams.map((e) => [String(e.teamId), e.seedRank]));
+    list.forEach((t) => {
+      const id = String(t._id || t.id);
+      if (seedMap.has(id)) t.seedRank = seedMap.get(id);
+    });
+    notify();
+    return syncApi(
+      `/api/tournaments/${encodeURIComponent(tournamentId)}/seeds`,
+      'PUT',
+      { teams: orderedTeams }
     );
   }
 
@@ -937,9 +1124,17 @@
       type,
       detail: detail || 'Match Event'
     });
-    if (type === 'Goal' || type === 'Penalty Goal') {
-      if (team === m.teamA) m.scoreA += 1;
-      if (team === m.teamB) m.scoreB += 1;
+    const scoreDeltaByEvent = {
+      Goal: 1,
+      'Penalty Goal': 1,
+      '+1 Run': 1,
+      '+4 Runs': 4,
+      '+6 Runs': 6
+    };
+    const delta = scoreDeltaByEvent[type] || 0;
+    if (delta > 0) {
+      if (team === m.teamA) m.scoreA += delta;
+      if (team === m.teamB) m.scoreB += delta;
     }
     notify();
     syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/events`, 'POST', {
@@ -1123,6 +1318,26 @@
     return !!auth;
   }
 
+  async function requestProfile(changes) {
+    const token = state.auth?.token;
+    if (!token) throw new Error('Sign in to edit your profile.');
+    const res = await fetch('/api/players/me', {
+      method: changes ? 'PUT' : 'GET',
+      headers: getAuthHeaders(),
+      body: changes ? JSON.stringify(changes) : undefined
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Profile request failed.');
+    if (token !== state.auth?.token) throw new Error('Session changed. Reopen your profile.');
+    if (changes) {
+      state.auth.user.name = data.name;
+      state.playerProfile.name = data.name;
+      saveAuth(state.auth);
+      notify();
+    }
+    return data;
+  }
+
   function getAuthHeaders() {
     if (state.auth?.token) {
       return { 'Authorization': `Bearer ${state.auth.token}`, 'Content-Type': 'application/json' };
@@ -1174,9 +1389,15 @@
     toggleSlotOverride,
     declareRainWindow,
     updateTurfPricing,
+    createTurf,
+    updateTurf,
+    archiveTurf,
+    updateVenueProfile,
+    getOperatingHours,
     updateRules,
     generateBracket,
     updateTeamApproval,
+    updateTeamSeeds,
     updateMatchScore,
     setMatchStatus,
     addMatchEvent,
@@ -1185,6 +1406,7 @@
     resetDemo,
     registerUser,
     loginUser,
+    requestProfile,
     logoutUser,
     restoreSession,
     getAuthHeaders

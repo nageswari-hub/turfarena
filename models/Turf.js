@@ -6,10 +6,15 @@ const turfSchema = new mongoose.Schema(
     name: { type: String, required: true },
     surface: { type: String, required: true },
     size: { type: String, required: true },
+    dimensions: { type: String, trim: true, default: '' },
+    amenities: [{ type: String, trim: true }],
+    parking: { type: Boolean, default: null },
+    floodlights: { type: Boolean, default: null },
     offPeakRate: { type: Number, required: true },
     peakRate: { type: Number, required: true },
     peakStart: { type: Number, required: true },
-    peakEnd: { type: Number, required: true }
+    peakEnd: { type: Number, required: true },
+    archived: { type: Boolean, default: false }
   },
   { timestamps: true }
 );

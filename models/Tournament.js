@@ -32,6 +32,15 @@ const matchSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const rulebookSchema = new mongoose.Schema(
+  {
+    halfDuration: { type: Number, required: true, min: 1, max: 180 },
+    maxSquadSize: { type: Number, required: true, min: 1, max: 30 },
+    scoringType: { type: String, enum: ['goals', 'runs'], required: true }
+  },
+  { _id: false }
+);
+
 const registeredTeamSchema = new mongoose.Schema(
   {
     teamName: { type: String, required: true, trim: true },
@@ -41,6 +50,11 @@ const registeredTeamSchema = new mongoose.Schema(
       type: String,
       enum: ['pending', 'approved', 'rejected'],
       default: 'pending'
+    },
+    seedRank: {
+      type: Number,
+      min: 1,
+      default: null
     }
   },
   { timestamps: true }
@@ -51,9 +65,17 @@ const tournamentSchema = new mongoose.Schema(
     id: { type: String, required: true, unique: true },
     name: { type: String, required: true },
     sport: { type: String, required: true },
-    format: { type: Number, enum: [4, 8], default: 8 },
+    format: { type: Number, enum: [4, 8, 16], default: 8 },
     turfId: { type: String, required: true },
     date: { type: String, required: true },
+    rulebook: {
+      type: rulebookSchema,
+      default: () => ({
+        halfDuration: 45,
+        maxSquadSize: 11,
+        scoringType: 'goals'
+      })
+    },
     teams: [{ type: String }],
     registeredTeams: [registeredTeamSchema],
     matches: [matchSchema]

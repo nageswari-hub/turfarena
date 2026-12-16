@@ -5,9 +5,11 @@
   function getTabs(state) {
     const liveCount = state.tournament.matches.filter((m) => m.status === 'live').length;
     const pendingCount = (state.tournament.registeredTeams || []).filter((t) => t.status === 'pending').length;
+    const approvedCount = (state.tournament.registeredTeams || []).filter((t) => t.status === 'approved').length;
     return [
       { id: 'scorecard', label: 'Live Match Scorecard Console', badge: liveCount ? 'LIVE' : '', badgeType: liveCount ? 'live' : '' },
       { id: 'approvals', label: 'Team Approvals', badge: pendingCount ? String(pendingCount) : '', badgeType: pendingCount ? 'live' : '' },
+      { id: 'seeding', label: 'Team Seeding', badge: `${approvedCount}` },
       { id: 'bracket', label: 'Tournament Bracket Generator', badge: `${state.tournament.format} Teams` }
     ];
   }
@@ -17,6 +19,8 @@
       renderBracketGenerator(container, helpers);
     } else if (tab === 'approvals') {
       renderTeamApprovals(container, helpers);
+    } else if (tab === 'seeding') {
+      renderTeamSeeding(container, helpers);
     } else {
       renderScorecardConsole(container, helpers);
     }
@@ -25,6 +29,10 @@
   function renderScorecardConsole(container, helpers) {
     const state = S.getState();
     const trn = state.tournament;
+    const isCricket =
+      trn.rulebook?.scoringType === 'runs' ||
+      (!trn.rulebook?.scoringType && String(trn.sport || '').toLowerCase().includes('cricket'));
+    const scoringType = isCricket ? 'runs' : 'goals';
     if (!activeMatchId || !trn.matches.some((m) => m.id === activeMatchId)) {
       const preferred =
         trn.matches.find((m) => m.status === 'live') ||
@@ -68,9 +76,15 @@
             <div>
               <div class="muted text-sm">Side A</div>
               <h2 style="margin:6px 0 10px;">${S.escapeHTML(match.teamA)}</h2>
-              <div style="display:flex; justify-content:center; gap:8px;">
+              <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap;">
                 <button class="btn btn-ghost btn-sm" data-score="A:-1" ${!isReady || isCompleted ? 'disabled' : ''}>-1</button>
-                <button class="btn btn-primary btn-sm" data-score="A:1" ${!isReady || isCompleted ? 'disabled' : ''}>+1 Goal/Pt</button>
+                ${
+                  scoringType === 'runs'
+                    ? `<button class="btn btn-primary btn-sm" data-score="A:1" ${!isReady || isCompleted ? 'disabled' : ''}>+1 Run</button>
+                       <button class="btn btn-primary btn-sm" data-score="A:4" ${!isReady || isCompleted ? 'disabled' : ''}>+4 Runs</button>
+                       <button class="btn btn-primary btn-sm" data-score="A:6" ${!isReady || isCompleted ? 'disabled' : ''}>+6 Runs</button>`
+                    : `<button class="btn btn-primary btn-sm" data-score="A:1" ${!isReady || isCompleted ? 'disabled' : ''}>+1 Goal</button>`
+                }
               </div>
             </div>
 
@@ -87,9 +101,15 @@
             <div>
               <div class="muted text-sm">Side B</div>
               <h2 style="margin:6px 0 10px;">${S.escapeHTML(match.teamB)}</h2>
-              <div style="display:flex; justify-content:center; gap:8px;">
+              <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap;">
                 <button class="btn btn-ghost btn-sm" data-score="B:-1" ${!isReady || isCompleted ? 'disabled' : ''}>-1</button>
-                <button class="btn btn-primary btn-sm" data-score="B:1" ${!isReady || isCompleted ? 'disabled' : ''}>+1 Goal/Pt</button>
+                ${
+                  scoringType === 'runs'
+                    ? `<button class="btn btn-primary btn-sm" data-score="B:1" ${!isReady || isCompleted ? 'disabled' : ''}>+1 Run</button>
+                       <button class="btn btn-primary btn-sm" data-score="B:4" ${!isReady || isCompleted ? 'disabled' : ''}>+4 Runs</button>
+                       <button class="btn btn-primary btn-sm" data-score="B:6" ${!isReady || isCompleted ? 'disabled' : ''}>+6 Runs</button>`
+                    : `<button class="btn btn-primary btn-sm" data-score="B:1" ${!isReady || isCompleted ? 'disabled' : ''}>+1 Goal</button>`
+                }
               </div>
             </div>
           </div>
@@ -118,11 +138,19 @@
                   <div class="field" style="flex:2;">
                     <label>Event Type</label>
                     <select class="select" id="evType">
-                      <option value="Goal">Goal (+1 score)</option>
-                      <option value="Penalty Goal">Penalty Goal (+1 score)</option>
-                      <option value="Yellow Card">Yellow Card</option>
-                      <option value="Red Card">Red Card</option>
-                      <option value="MVP Highlight">MVP Highlight</option>
+                      ${
+                        scoringType === 'runs'
+                          ? `<option value="+1 Run">+1 Run (+1 score)</option>
+                             <option value="+4 Runs">+4 Runs (+4 score)</option>
+                             <option value="+6 Runs">+6 Runs (+6 score)</option>
+                             <option value="Wicket">Wicket</option>
+                             <option value="MVP Highlight">MVP Highlight</option>`
+                          : `<option value="Goal">Goal (+1 score)</option>
+                             <option value="Penalty Goal">Penalty Goal (+1 score)</option>
+                             <option value="Yellow Card">Yellow Card</option>
+                             <option value="Red Card">Red Card</option>
+                             <option value="MVP Highlight">MVP Highlight</option>`
+                      }
                     </select>
                   </div>
                 </div>
@@ -359,6 +387,96 @@
     });
   }
 
+  function renderTeamSeeding(container, helpers) {
+    const state = S.getState();
+    const trn = state.tournament;
+    let approved = (trn.registeredTeams || [])
+      .filter((t) => t.status === 'approved')
+      .sort((a, b) => (a.seedRank ?? Number.MAX_SAFE_INTEGER) - (b.seedRank ?? Number.MAX_SAFE_INTEGER))
+      .map((t) => ({ ...t }));
+
+    function draw() {
+      container.innerHTML = `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Manual Seed Ranking &amp; Team Ordering</h2>
+              <p class="card-sub">${S.escapeHTML(trn.name)} • Only approved teams appear here. Seed #1 ranks highest.</p>
+            </div>
+            <button class="btn btn-primary btn-sm" id="saveSeedOrderBtn" ${approved.length === 0 ? 'disabled' : ''}>Save Seed Order</button>
+          </div>
+          ${
+            approved.length === 0
+              ? '<div class="muted text-sm" style="padding:16px 0;">No approved teams available for seeding yet.</div>'
+              : `<div style="display:flex; flex-direction:column; gap:8px;">
+                  ${approved
+                    .map(
+                      (t, idx) => `
+                    <div class="card" style="background:var(--bg-elevated); padding:10px 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                      <div style="display:flex; align-items:center; gap:12px;">
+                        <span class="badge badge-tournament" style="font-size:13px;">Seed #${idx + 1}</span>
+                        <div>
+                          <div style="font-weight:700;">${S.escapeHTML(t.teamName)}</div>
+                          <div class="text-sm muted">Captain: ${S.escapeHTML(t.captain)}</div>
+                        </div>
+                      </div>
+                      <div style="display:flex; align-items:center; gap:8px;">
+                        <span class="badge badge-offpeak">APPROVED</span>
+                        <button class="btn btn-ghost btn-sm" data-seed-up="${idx}" ${idx === 0 ? 'disabled' : ''}>Move Up</button>
+                        <button class="btn btn-ghost btn-sm" data-seed-down="${idx}" ${idx === approved.length - 1 ? 'disabled' : ''}>Move Down</button>
+                      </div>
+                    </div>
+                  `
+                    )
+                    .join('')}
+                </div>`
+          }
+        </div>
+      `;
+
+      container.querySelectorAll('[data-seed-up]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const i = Number(btn.dataset.seedUp);
+          if (i <= 0) return;
+          [approved[i - 1], approved[i]] = [approved[i], approved[i - 1]];
+          draw();
+        });
+      });
+
+      container.querySelectorAll('[data-seed-down]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const i = Number(btn.dataset.seedDown);
+          if (i >= approved.length - 1) return;
+          [approved[i], approved[i + 1]] = [approved[i + 1], approved[i]];
+          draw();
+        });
+      });
+
+      const saveBtn = container.querySelector('#saveSeedOrderBtn');
+      if (saveBtn) {
+        saveBtn.addEventListener('click', async () => {
+          saveBtn.disabled = true;
+          saveBtn.textContent = 'Saving...';
+          try {
+            const payload = approved.map((t, idx) => ({
+              teamId: t._id || t.id,
+              seedRank: idx + 1
+            }));
+            await S.updateTeamSeeds(trn.id, payload);
+            helpers.toast('Seed order saved!');
+          } catch (err) {
+            helpers.toast(err?.message || 'Failed to save seed order.', 'error');
+          } finally {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Save Seed Order';
+          }
+        });
+      }
+    }
+
+    draw();
+  }
+
   function renderBracketGenerator(container, helpers) {
     const state = S.getState();
     const trn = state.tournament;
@@ -408,6 +526,7 @@
             <h2 class="card-title">Tournament Bracket Generator</h2>
             <p class="card-sub">Auto-generate a 4-team or 8-team knockout bracket and reserve turf slots automatically.</p>
           </div>
+          <span class="badge badge-offpeak">Eligible Approved Teams: ${(trn.registeredTeams || []).filter((t) => t.status === 'approved').length}</span>
         </div>
         <form id="bracketGenForm" style="display:flex; flex-direction:column; gap:12px;">
           <div class="field-row">
@@ -416,12 +535,16 @@
               <input class="input" id="trnNameInput" value="${S.escapeHTML(trn.name)}" />
             </div>
             <div class="field" style="flex:1;">
-              <label>Sport / Format</label>
-              <input class="input" id="trnSportInput" value="${S.escapeHTML(trn.sport)}" />
+              <label>Sport</label>
+              <select class="select" id="trnSportSelect">
+                <option value="Football" ${!String(trn.sport || '').toLowerCase().includes('cricket') ? 'selected' : ''}>Football</option>
+                <option value="Box Cricket" ${String(trn.sport || '').toLowerCase().includes('cricket') ? 'selected' : ''}>Box Cricket</option>
+              </select>
             </div>
             <div class="field">
               <label>Bracket Size</label>
               <select class="select" id="trnFormatSelect">
+                <option value="16" ${trn.format === 16 ? 'selected' : ''}>16-Team Mega Knockout</option>
                 <option value="8" ${trn.format === 8 ? 'selected' : ''}>8-Team Knockout</option>
                 <option value="4" ${trn.format === 4 ? 'selected' : ''}>4-Team Knockout</option>
               </select>
@@ -450,6 +573,24 @@
             </label>
           </div>
 
+          <div class="field-row">
+            <div class="field" style="flex:1;">
+              <label>Half / Match Duration (mins)</label>
+              <input class="input" type="number" min="1" max="180" id="trnHalfDuration" value="${trn.rulebook?.halfDuration ?? (String(trn.sport || '').toLowerCase().includes('cricket') ? 20 : 45)}" />
+            </div>
+            <div class="field" style="flex:1;">
+              <label>Max Squad Size</label>
+              <input class="input" type="number" min="1" max="30" id="trnMaxSquadSize" value="${trn.rulebook?.maxSquadSize ?? (String(trn.sport || '').toLowerCase().includes('cricket') ? 8 : 11)}" />
+            </div>
+            <div class="field" style="flex:1;">
+              <label>Scoring Type</label>
+              <select class="select" id="trnScoringType">
+                <option value="goals" ${(trn.rulebook?.scoringType ?? (String(trn.sport || '').toLowerCase().includes('cricket') ? 'runs' : 'goals')) === 'goals' ? 'selected' : ''}>Goals</option>
+                <option value="runs" ${(trn.rulebook?.scoringType ?? (String(trn.sport || '').toLowerCase().includes('cricket') ? 'runs' : 'goals')) === 'runs' ? 'selected' : ''}>Runs</option>
+              </select>
+            </div>
+          </div>
+
           <div class="field">
             <label>Teams (one per line)</label>
             <textarea class="input" rows="4" id="trnTeamsInput">${S.escapeHTML(trn.teams.join('\n'))}</textarea>
@@ -474,20 +615,58 @@
       </div>
     `;
 
+    const sportPresets = {
+      Football: { halfDuration: 45, maxSquadSize: 11, scoringType: 'goals' },
+      'Box Cricket': { halfDuration: 20, maxSquadSize: 8, scoringType: 'runs' }
+    };
+
+    const sportSelect = container.querySelector('#trnSportSelect');
+    const halfDurationInput = container.querySelector('#trnHalfDuration');
+    const maxSquadSizeInput = container.querySelector('#trnMaxSquadSize');
+    const scoringTypeSelect = container.querySelector('#trnScoringType');
+
+    sportSelect.addEventListener('change', () => {
+      const preset = sportPresets[sportSelect.value] || sportPresets.Football;
+      halfDurationInput.value = preset.halfDuration;
+      maxSquadSizeInput.value = preset.maxSquadSize;
+      scoringTypeSelect.value = preset.scoringType;
+    });
+
     container.querySelector('#bracketGenForm').addEventListener('submit', (e) => {
       e.preventDefault();
+      if (!window.confirm('Generate a new knockout bracket? This will replace any existing bracket matches.')) {
+        return;
+      }
+      const halfDuration = Number(halfDurationInput.value);
+      const maxSquadSize = Number(maxSquadSizeInput.value);
+      const scoringType = scoringTypeSelect.value;
+
+      if (!Number.isFinite(halfDuration) || halfDuration < 1 || halfDuration > 180) {
+        helpers.toast('Half/Match duration must be between 1 and 180 minutes.', 'error');
+        return;
+      }
+      if (!Number.isInteger(maxSquadSize) || maxSquadSize < 1 || maxSquadSize > 30) {
+        helpers.toast('Max squad size must be a whole number between 1 and 30.', 'error');
+        return;
+      }
+      if (!['goals', 'runs'].includes(scoringType)) {
+        helpers.toast('Invalid scoring type.', 'error');
+        return;
+      }
+
       const rawTeams = container.querySelector('#trnTeamsInput').value.split(/[\n,]+/);
       const created = S.generateBracket({
         name: container.querySelector('#trnNameInput').value.trim(),
-        sport: container.querySelector('#trnSportInput').value.trim(),
+        sport: sportSelect.value,
         format: Number(container.querySelector('#trnFormatSelect').value),
         turfId: container.querySelector('#trnTurfSelect').value,
         date: container.querySelector('#trnDateInput').value,
+        rulebook: { halfDuration, maxSquadSize, scoringType },
         teams: rawTeams,
         shuffle: container.querySelector('#trnShuffleInput').checked
       });
       activeMatchId = created.matches[0] ? created.matches[0].id : null;
-      helpers.toast(`Generated ${created.format}-team bracket for ${created.name}!`);
+      helpers.toast(`Generated ${created.format}-team ${created.sport} bracket for ${created.name}!`);
     });
 
     container.querySelectorAll('[data-jump-match]').forEach((btn) => {

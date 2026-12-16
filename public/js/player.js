@@ -1,6 +1,10 @@
 (function (global) {
   const S = global.TurfStore;
   const selectedHours = new Set();
+  const filters = { search: '', sport: 'All', maxRate: '', sort: '' };
+  let filterTimer;
+  let request;
+  let lastSearch;
 
   function getTabs(state) {
     const myPending = state.bookings.filter(
@@ -20,14 +24,151 @@
     } else if (tab === 'tournaments') {
       renderTournaments(container, helpers);
     } else {
-      renderSlotGrid(container, helpers);
+      renderDiscovery(container, helpers);
     }
   }
 
-  function renderSlotGrid(container, helpers) {
+  function renderDiscovery(container, helpers) {
+    container.innerHTML = `
+      <div class="card" style="margin-bottom:16px">
+        <div class="field-row">
+          <div class="field" style="flex:1">
+            <label for="venueSearch">Search venues</label>
+            <input class="input" id="venueSearch" type="search" maxlength="100" placeholder="Venue name">
+          </div>
+          <div class="field">
+            <label for="venueRate">Max off-peak ₹/hr</label>
+            <input class="input" id="venueRate" type="number" min="0" step="0.01" placeholder="Any price">
+          </div>
+          <div class="field">
+            <label for="venueSort">Off-peak price</label>
+            <select class="select" id="venueSort">
+              <option value="">Default order</option>
+              <option value="asc">Low to high</option>
+              <option value="desc">High to low</option>
+            </select>
+          </div>
+          <button class="btn btn-ghost" id="clearFilters">Clear filters</button>
+        </div>
+        <div class="field-row" style="margin-top:12px">
+          ${['All', '7v7', '5v5', 'Box Cricket'].map(sport =>
+            `<button class="btn btn-sm" style="border-radius:999px" data-sport="${sport}">${sport}</button>`
+          ).join('')}
+          <span class="text-sm muted" role="status" id="venueStatus"></span>
+        </div>
+      </div>
+      <div id="venueResults"></div>`;
+    const search = container.querySelector('#venueSearch');
+    const rate = container.querySelector('#venueRate');
+    const sort = container.querySelector('#venueSort');
+    const results = container.querySelector('#venueResults');
+    const status = container.querySelector('#venueStatus');
+    const pills = container.querySelectorAll('[data-sport]');
+    search.value = filters.search;
+    rate.value = filters.maxRate;
+    sort.value = filters.sort;
+
+    function show(venues) {
+      if (filters.sort) {
+        const direction = filters.sort === 'asc' ? 1 : -1;
+        venues.sort((a, b) => direction * (a.offPeakRate - b.offPeakRate));
+      }
+      status.textContent = venues.length ? `${venues.length} venue${venues.length === 1 ? '' : 's'}` : 'No matching venues. Try clearing filters.';
+      if (!venues.length) {
+        results.replaceChildren();
+        return;
+      }
+      if (!venues.some(t => t.id === S.getState().selectedTurfId)) {
+        selectedHours.clear();
+        const focused = document.activeElement;
+        const caret = search.selectionStart;
+        S.setSelectedTurf(venues[0].id);
+        if (focused === search || focused === rate) {
+          const input = container.querySelector('#' + focused.id);
+          input.focus();
+          if (focused === search) input.setSelectionRange(caret, caret);
+        }
+        return;
+      }
+      renderSlotGrid(results, helpers, venues);
+    }
+
+    function update(delay = 0) {
+      clearTimeout(filterTimer);
+      request?.abort();
+      for (const pill of pills) {
+        const active = pill.dataset.sport === filters.sport;
+        pill.classList.toggle('btn-primary', active);
+        pill.classList.toggle('btn-ghost', !active);
+        pill.setAttribute('aria-pressed', active);
+      }
+      filters.search = search.value;
+      filters.maxRate = rate.value;
+      filters.sort = sort.value;
+      if (!rate.validity.valid) {
+        status.textContent = 'Enter a non-negative hourly price with up to two decimal places.';
+        results.replaceChildren();
+        return;
+      }
+      const query = new URLSearchParams();
+      if (filters.search.trim()) query.set('search', filters.search.trim());
+      if (filters.sport !== 'All') query.set('sport', filters.sport);
+      if (filters.maxRate) query.set('maxRate', filters.maxRate);
+      const turfs = S.getState().turfs;
+      if (!query.toString() || !S.isApiConnected()) {
+        lastSearch = null;
+        const sport = new RegExp('\\b' + filters.sport + '\\b', 'i');
+        show(turfs.filter(t => !t.archived &&
+          t.name.toLowerCase().includes(filters.search.trim().toLowerCase()) &&
+          (filters.sport === 'All' || sport.test(t.size)) &&
+          (!filters.maxRate || t.offPeakRate <= Number(filters.maxRate))));
+        return;
+      }
+      // Slot clicks rerender the dashboard without changing the venue list.
+      const key = query.toString();
+      if (lastSearch?.turfs === turfs && lastSearch.key === key) {
+        show(turfs.filter(t => lastSearch.ids.has(t.id)));
+        return;
+      }
+      status.textContent = 'Searching…';
+      results.replaceChildren();
+      filterTimer = setTimeout(async () => {
+        const controller = new AbortController();
+        request = controller;
+        try {
+          const response = await fetch('/api/turfs?' + query, { signal: controller.signal });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Venue search failed.');
+          if (!results.isConnected || controller.signal.aborted) return;
+          const ids = new Set(data.map(t => t.id));
+          lastSearch = { turfs, key, ids };
+          show(turfs.filter(t => ids.has(t.id)));
+        } catch (err) {
+          if (controller.signal.aborted || !results.isConnected) return;
+          results.replaceChildren();
+          status.textContent = err.message;
+        }
+      }, delay);
+    }
+
+    search.oninput = rate.oninput = () => update(250);
+    sort.onchange = () => update();
+    pills.forEach(pill => pill.onclick = () => {
+      filters.sport = pill.dataset.sport;
+      update();
+    });
+    container.querySelector('#clearFilters').onclick = () => {
+      search.value = rate.value = sort.value = '';
+      filters.sport = 'All';
+      update();
+    };
+    update();
+  }
+
+  function renderSlotGrid(container, helpers, venues) {
     const state = S.getState();
     const turf = S.getTurf(state.selectedTurfId);
-    const hours = Array.from({ length: 18 }, (_, i) => i + 6);
+    const hours = S.getOperatingHours();
 
     const kpis = `
       <div class="kpi-grid">
@@ -127,14 +268,15 @@
             <div class="field">
               <label for="playerTurfSelect">Venue / Pitch</label>
               <select class="select" id="playerTurfSelect">
-                ${state.turfs
+                ${venues
                   .map(
                     (t) =>
-                      `<option value="${t.id}" ${t.id === turf.id ? 'selected' : ''}>${S.escapeHTML(t.name)}</option>`
+                      `<option value="${S.escapeHTML(t.id)}" ${t.id === turf.id ? 'selected' : ''}>${S.escapeHTML(t.name)} · ${S.formatINR(t.offPeakRate)}/hr</option>`
                   )
                   .join('')}
               </select>
             </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="venueInfoBtn">Venue Info</button>
           </div>
         </div>
 
@@ -151,6 +293,8 @@
       </div>
       ${dock}
     `;
+
+    container.querySelector('#venueInfoBtn').addEventListener('click', () => openVenueInfo(turf, helpers));
 
     container.querySelector('#playerDateInput').addEventListener('change', (e) => {
       selectedHours.clear();
@@ -182,6 +326,56 @@
     const bookBtn = container.querySelector('#openBookModalBtn');
     if (bookBtn) {
       bookBtn.addEventListener('click', () => openBookingModal(turf, selectedArray, totalSelectedAmount, helpers));
+    }
+  }
+
+  async function openVenueInfo(turf, helpers) {
+    helpers.openModal(`
+      <div class="modal-header">
+        <h3 style="margin:0">Venue Info</h3>
+        <button class="btn btn-ghost btn-sm" id="closeModalBtn">Close</button>
+      </div>
+      <div id="venueDetails" role="status">Loading venue details…</div>
+    `);
+    const details = document.getElementById('venueDetails');
+    document.getElementById('closeModalBtn').focus();
+    try {
+      let venue = turf;
+      if (S.isApiConnected()) {
+        const response = await fetch('/api/turfs/' + encodeURIComponent(turf.id));
+        if (!response.ok) {
+          throw new Error(response.status === 404 ? 'Venue not found.' : 'Could not load venue details.');
+        }
+        venue = await response.json();
+      }
+      if (!details.isConnected) return;
+      const chip = (label, available) => {
+        const value = available == null ? 'Not listed' : available ? 'Yes' : 'No';
+        return `<span class="badge ${available ? 'badge-offpeak' : 'badge-booked'}">${label}: ${value}</span>`;
+      };
+      details.innerHTML = `
+        <h2 class="card-title">${S.escapeHTML(venue.name)}</h2>
+        <p class="card-sub">${S.escapeHTML(venue.sport || venue.size)}</p>
+        <p>Dimensions · ${S.escapeHTML(venue.dimensions || 'Not listed')}</p>
+        <p>Surface · ${S.escapeHTML(venue.surface)}</p>
+        <p>Off-peak · <strong>${S.formatINR(venue.offPeakRate)}/hr</strong></p>
+        <p>Peak · <strong>${S.formatINR(venue.peakRate)}/hr</strong></p>
+        <h4>Amenities</h4>
+        <div class="legend">
+          ${chip('Parking', venue.parking)}
+          ${chip('Floodlights', venue.floodlights)}
+          ${(venue.amenities || []).map(item =>
+            `<span class="badge badge-offpeak">${S.escapeHTML(item)}</span>`).join('')}
+        </div>`;
+    } catch (err) {
+      if (details.isConnected) {
+        details.textContent = err.message;
+        const retry = document.createElement('button');
+        retry.className = 'btn btn-ghost btn-sm';
+        retry.textContent = 'Retry';
+        retry.onclick = () => openVenueInfo(turf, helpers);
+        details.append(' ', retry);
+      }
     }
   }
 

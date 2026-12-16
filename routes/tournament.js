@@ -5,10 +5,70 @@ const { getHydratedState } = require('../utils/seed');
 
 const router = express.Router();
 
+const SPORT_RULEBOOK_PRESETS = {
+  football: { halfDuration: 45, maxSquadSize: 11, scoringType: 'goals' },
+  'box cricket': { halfDuration: 20, maxSquadSize: 8, scoringType: 'runs' }
+};
+
+async function findTournamentByIdOrCode(id) {
+  if (mongoose.Types.ObjectId.isValid(id)) {
+    const byObjId = await Tournament.findById(id);
+    if (byObjId) return byObjId;
+  }
+  return Tournament.findOne({ id });
+}
+
+function getDefaultRulebook(sport) {
+  const normalized = String(sport || '').toLowerCase();
+  if (normalized.includes('cricket')) {
+    return { ...SPORT_RULEBOOK_PRESETS['box cricket'] };
+  }
+  return { ...SPORT_RULEBOOK_PRESETS.football };
+}
+
+function resolveRulebook(sport, inputRulebook) {
+  const base = getDefaultRulebook(sport);
+  if (!inputRulebook || typeof inputRulebook !== 'object') {
+    return { rulebook: base };
+  }
+
+  const rulebook = { ...base };
+
+  if (inputRulebook.scoringType !== undefined) {
+    if (!['goals', 'runs'].includes(inputRulebook.scoringType)) {
+      return { error: 'Invalid scoringType. Must be "goals" or "runs".' };
+    }
+    rulebook.scoringType = inputRulebook.scoringType;
+  }
+
+  if (inputRulebook.halfDuration !== undefined) {
+    const duration = Number(inputRulebook.halfDuration);
+    if (!Number.isFinite(duration) || duration < 1 || duration > 180) {
+      return { error: 'Invalid halfDuration. Must be between 1 and 180 minutes.' };
+    }
+    rulebook.halfDuration = duration;
+  }
+
+  if (inputRulebook.maxSquadSize !== undefined) {
+    const squadSize = Number(inputRulebook.maxSquadSize);
+    if (!Number.isInteger(squadSize) || squadSize < 1 || squadSize > 30) {
+      return { error: 'Invalid maxSquadSize. Must be an integer between 1 and 30.' };
+    }
+    rulebook.maxSquadSize = squadSize;
+  }
+
+  return { rulebook };
+}
+
 router.post('/generate', async (req, res, next) => {
   try {
-    const { name, sport, format, turfId, date, teams, shuffle } = req.body;
-    const count = Number(format) === 4 ? 4 : 8;
+    const { name, sport, format, turfId, date, teams, shuffle, rulebook: inputRulebook } = req.body;
+    const { rulebook, error: rulebookError } = resolveRulebook(sport, inputRulebook);
+    if (rulebookError) {
+      return res.status(400).json({ error: rulebookError });
+    }
+
+    const count = Number(format) === 16 ? 16 : Number(format) === 4 ? 4 : 8;
     const existingTournament = await Tournament.findOne({});
     const existingRegistrations = existingTournament?.registeredTeams || [];
     const blockedTeams = new Set(
@@ -19,8 +79,27 @@ router.post('/generate', async (req, res, next) => {
 
     let pool = (Array.isArray(teams) ? teams : [])
       .map((t) => String(t).trim())
-      .filter((t) => t && !blockedTeams.has(t.toLowerCase()))
-      .slice(0, count);
+      .filter((t) => t && !blockedTeams.has(t.toLowerCase()));
+
+    if (pool.length === 0 && existingRegistrations.length > 0) {
+      pool = existingRegistrations
+        .filter((t) => t.status === 'approved')
+        .sort((a, b) => (a.seedRank ?? Number.MAX_SAFE_INTEGER) - (b.seedRank ?? Number.MAX_SAFE_INTEGER))
+        .map((t) => t.teamName);
+    } else if (existingRegistrations.length > 0) {
+      const seedByName = new Map(
+        existingRegistrations
+          .filter((t) => t.status === 'approved' && t.seedRank != null)
+          .map((t) => [t.teamName.trim().toLowerCase(), t.seedRank])
+      );
+      pool.sort((a, b) => {
+        const sa = seedByName.get(a.toLowerCase()) ?? Number.MAX_SAFE_INTEGER;
+        const sb = seedByName.get(b.toLowerCase()) ?? Number.MAX_SAFE_INTEGER;
+        return sa - sb;
+      });
+    }
+
+    pool = pool.slice(0, count);
 
     while (pool.length < count) {
       pool.push(`Wildcard FC ${pool.length + 1}`);
@@ -39,7 +118,7 @@ router.post('/generate', async (req, res, next) => {
           roundLabel: 'Semifinals',
           matchNo: 1,
           teamA: pool[0],
-          teamB: pool[1],
+          teamB: pool[3],
           scoreA: 0,
           scoreB: 0,
           status: 'scheduled',
@@ -56,8 +135,8 @@ router.post('/generate', async (req, res, next) => {
           round: 1,
           roundLabel: 'Semifinals',
           matchNo: 2,
-          teamA: pool[2],
-          teamB: pool[3],
+          teamA: pool[1],
+          teamB: pool[2],
           scoreA: 0,
           scoreB: 0,
           status: 'scheduled',
@@ -88,16 +167,129 @@ router.post('/generate', async (req, res, next) => {
           events: []
         }
       );
+    } else if (count === 16) {
+      const r16Pairs = [
+        [pool[0], pool[15]],
+        [pool[7], pool[8]],
+        [pool[3], pool[12]],
+        [pool[4], pool[11]],
+        [pool[1], pool[14]],
+        [pool[6], pool[9]],
+        [pool[2], pool[13]],
+        [pool[5], pool[10]]
+      ];
+      for (let i = 0; i < 8; i++) {
+        matches.push({
+          id: `M-R16-${i + 1}`,
+          round: 1,
+          roundLabel: 'Round of 16',
+          matchNo: i + 1,
+          teamA: r16Pairs[i][0],
+          teamB: r16Pairs[i][1],
+          scoreA: 0,
+          scoreB: 0,
+          status: 'scheduled',
+          winner: '',
+          turfId,
+          date,
+          hour: 10 + i,
+          nextMatchId: `M-QF${Math.floor(i / 2) + 1}`,
+          nextSlot: i % 2 === 0 ? 'A' : 'B',
+          events: []
+        });
+      }
+      for (let i = 0; i < 4; i++) {
+        matches.push({
+          id: `M-QF${i + 1}`,
+          round: 2,
+          roundLabel: 'Quarterfinals',
+          matchNo: 9 + i,
+          teamA: `TBD (R16-${i * 2 + 1})`,
+          teamB: `TBD (R16-${i * 2 + 2})`,
+          scoreA: 0,
+          scoreB: 0,
+          status: 'scheduled',
+          winner: '',
+          turfId,
+          date,
+          hour: 18 + i,
+          nextMatchId: i < 2 ? 'M-SF1' : 'M-SF2',
+          nextSlot: i % 2 === 0 ? 'A' : 'B',
+          events: []
+        });
+      }
+      matches.push(
+        {
+          id: 'M-SF1',
+          round: 3,
+          roundLabel: 'Semifinals',
+          matchNo: 13,
+          teamA: 'TBD (QF1)',
+          teamB: 'TBD (QF2)',
+          scoreA: 0,
+          scoreB: 0,
+          status: 'scheduled',
+          winner: '',
+          turfId,
+          date,
+          hour: 22,
+          nextMatchId: 'M-FIN',
+          nextSlot: 'A',
+          events: []
+        },
+        {
+          id: 'M-SF2',
+          round: 3,
+          roundLabel: 'Semifinals',
+          matchNo: 14,
+          teamA: 'TBD (QF3)',
+          teamB: 'TBD (QF4)',
+          scoreA: 0,
+          scoreB: 0,
+          status: 'scheduled',
+          winner: '',
+          turfId,
+          date,
+          hour: 22,
+          nextMatchId: 'M-FIN',
+          nextSlot: 'B',
+          events: []
+        },
+        {
+          id: 'M-FIN',
+          round: 4,
+          roundLabel: 'Championship Final',
+          matchNo: 15,
+          teamA: 'TBD (SF1)',
+          teamB: 'TBD (SF2)',
+          scoreA: 0,
+          scoreB: 0,
+          status: 'scheduled',
+          winner: '',
+          turfId,
+          date,
+          hour: 23,
+          nextMatchId: null,
+          nextSlot: null,
+          events: []
+        }
+      );
     } else {
       const qfHours = [15, 16, 17, 18];
+      const qfPairs = [
+        [pool[0], pool[7]],
+        [pool[3], pool[4]],
+        [pool[1], pool[6]],
+        [pool[2], pool[5]]
+      ];
       for (let i = 0; i < 4; i++) {
         matches.push({
           id: `M-QF${i + 1}`,
           round: 1,
           roundLabel: 'Quarterfinals',
           matchNo: i + 1,
-          teamA: pool[i * 2],
-          teamB: pool[i * 2 + 1],
+          teamA: qfPairs[i][0],
+          teamB: qfPairs[i][1],
           scoreA: 0,
           scoreB: 0,
           status: 'scheduled',
@@ -172,10 +364,11 @@ router.post('/generate', async (req, res, next) => {
     const tournament = await Tournament.create({
       id: `TRN-${Math.floor(1000 + Math.random() * 9000)}`,
       name: name || 'TurfArena Open Cup',
-      sport: sport || '7v7 Football',
+      sport: sport || 'Football',
       format: count,
       turfId,
       date,
+      rulebook,
       teams: pool,
       matches
     });
@@ -240,9 +433,17 @@ router.post('/matches/:id/events', async (req, res, next) => {
       type,
       detail: detail || 'Match Event'
     });
-    if (type === 'Goal' || type === 'Penalty Goal') {
-      if (team === match.teamA) match.scoreA += 1;
-      if (team === match.teamB) match.scoreB += 1;
+    const scoreDeltaByEvent = {
+      Goal: 1,
+      'Penalty Goal': 1,
+      '+1 Run': 1,
+      '+4 Runs': 4,
+      '+6 Runs': 6
+    };
+    const delta = scoreDeltaByEvent[type] || 0;
+    if (delta > 0) {
+      if (team === match.teamA) match.scoreA += delta;
+      if (team === match.teamB) match.scoreB += delta;
     }
     await tournament.save();
 
@@ -287,14 +488,6 @@ router.post('/matches/:id/finalize', async (req, res, next) => {
     next(err);
   }
 });
-
-async function findTournamentByIdOrCode(id) {
-  if (mongoose.Types.ObjectId.isValid(id)) {
-    const byObjId = await Tournament.findById(id);
-    if (byObjId) return byObjId;
-  }
-  return Tournament.findOne({ id });
-}
 
 router.get('/:id/teams', async (req, res, next) => {
   try {
@@ -371,6 +564,68 @@ router.patch('/:id/teams/:teamId', async (req, res, next) => {
     await tournament.save();
     const state = await getHydratedState();
     res.json({ team, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/:id/seeds', async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { teams } = req.body;
+
+    if (!Array.isArray(teams) || teams.length === 0) {
+      return res.status(400).json({ error: 'teams must be a non-empty array.' });
+    }
+
+    const tournament = await findTournamentByIdOrCode(id);
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+
+    const seenTeamIds = new Set();
+    const seenSeeds = new Set();
+
+    for (const entry of teams) {
+      const { teamId, seedRank } = entry || {};
+      if (!teamId || !mongoose.Types.ObjectId.isValid(teamId)) {
+        return res.status(400).json({ error: `Invalid team ID: ${teamId}` });
+      }
+      if (!Number.isInteger(seedRank) || seedRank < 1) {
+        return res.status(400).json({ error: `Invalid seedRank for team ${teamId}. Must be a positive integer.` });
+      }
+      if (seenTeamIds.has(String(teamId))) {
+        return res.status(400).json({ error: `Duplicate teamId: ${teamId}` });
+      }
+      if (seenSeeds.has(seedRank)) {
+        return res.status(400).json({ error: `Duplicate seedRank: ${seedRank}` });
+      }
+
+      const team = tournament.registeredTeams.id(teamId);
+      if (!team) {
+        return res.status(404).json({ error: `Team ${teamId} does not belong to this tournament.` });
+      }
+      if (team.status !== 'approved') {
+        return res.status(400).json({ error: `Team "${team.teamName}" is ${team.status}. Only approved teams can be seeded.` });
+      }
+
+      seenTeamIds.add(String(teamId));
+      seenSeeds.add(seedRank);
+    }
+
+    const seedMap = new Map(teams.map((e) => [String(e.teamId), e.seedRank]));
+    for (const t of tournament.registeredTeams) {
+      if (seedMap.has(String(t._id))) {
+        t.seedRank = seedMap.get(String(t._id));
+      } else if (t.status === 'approved') {
+        t.seedRank = null;
+      }
+    }
+
+    await tournament.save();
+    const seededTeams = tournament.registeredTeams
+      .filter((t) => t.status === 'approved')
+      .sort((a, b) => (a.seedRank ?? Number.MAX_SAFE_INTEGER) - (b.seedRank ?? Number.MAX_SAFE_INTEGER));
+    const state = await getHydratedState();
+    res.json({ teams: seededTeams, state });
   } catch (err) {
     next(err);
   }
