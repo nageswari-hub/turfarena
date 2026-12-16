@@ -4,7 +4,8 @@ const Booking = require('../models/Booking');
 const { quoteSlots } = require('../utils/slotPricing');
 const PlatformConfig = require('../models/PlatformConfig');
 const { getHydratedState, todayISO } = require('../utils/seed');
-const { simulatePayment } = require('../utils/paymentSimulator');
+const SlotHold = require('../models/SlotHold');
+const { selectedSlots, blockedHours } = require('../utils/availability');
 
 const router = express.Router();
 
@@ -69,41 +70,51 @@ function calculateRefund(booking, rules) {
   };
 }
 
-router.post('/', async (req, res, next) => {
+router.post('/', selectedSlots, async (req, res, next) => {
   try {
-    const { slots, teamName, captainName, paymentMode, splitShares, customSplits } = req.body;
-    if (!Array.isArray(slots) || slots.length === 0) {
-      return res.status(400).json({ error: 'At least one slot is required' });
+    const { holdId, teamName, paymentMode = 'full', splitShares = 4 } = req.body;
+    const { turfId, date, hours } = req.selection;
+    if (!['full', 'split'].includes(paymentMode)) return res.status(400).json({ error: 'Invalid payment mode.' });
+    if (paymentMode === 'split' && (!Number.isInteger(splitShares) || splitShares < 2 || splitShares > 10)) {
+      return res.status(400).json({ error: 'Choose 2 to 10 shares.' });
     }
-
-    // Use authenticated user's info
+    if (!holdId || typeof holdId !== 'string') return res.status(409).json({ error: 'Open checkout to reserve these slots.' });
+    const turf = await Turf.findOne({ id: turfId, archived: { $ne: true } }).lean();
+    if (!turf) return res.status(404).json({ error: 'Venue not found.' });
+    const blocked = await blockedHours(turfId, date, false);
+    if (hours.some(hour => blocked.has(hour))) {
+      return res.status(409).json({ error: 'A selected slot is no longer available.' });
+    }
     const user = req.user;
+    const owner = { userId: user._id, holdId };
+    const selection = { ...owner, turfId, date, hour: { $in: hours } };
+    const held = await SlotHold.find(owner, 'turfId date hour expiresAt').lean();
+    if (held.length !== hours.length || held.some(h => h.turfId !== turfId || h.date !== date ||
+        !hours.includes(h.hour) || h.expiresAt <= new Date())) {
+      return res.status(409).json({ error: 'Hold expired or unavailable. Reopen checkout.' });
+    }
+    const quote = quoteSlots(turf, hours);
+    if (paymentMode === 'full') {
+      // Only trusted server middleware may provide a verified receipt. No client fallback.
+      const receipt = req.verifiedPayment;
+      if (!receipt) {
+        return res.status(503).json({ error: 'Full payment verification is unavailable. No booking was created.' });
+      }
+      if (receipt.status !== 'paid' || receipt.holdId !== holdId ||
+          String(receipt.userId) !== String(user._id) || receipt.currency !== quote.currency ||
+          receipt.amountPaise !== Math.round(quote.totalPayable * 100) ||
+          typeof receipt.transactionRef !== 'string' || !receipt.transactionRef.trim()) {
+        return res.status(402).json({ error: 'Full payment could not be verified for this checkout.' });
+      }
+    }
     const defaultTeam = user.teamName || user.name;
-    const defaultCaptain = user.name;
-    const groupCode = Math.floor(1000 + Math.random() * 9000);
-    const created = [];
-
-    for (let idx = 0; idx < slots.length; idx++) {
-      const slot = slots[idx];
-      const turf = await Turf.findOne({ id: slot.turfId }).lean();
-      if (!turf) {
-        return res.status(404).json({ error: `Turf ${slot.turfId} not found` });
-      }
-
-      const conflict = await Booking.findOne({
-        turfId: slot.turfId,
-        date: slot.date,
-        hour: Number(slot.hour),
-        status: { $nin: ['cancelled', 'rain_refunded'] }
-      }).lean();
-      if (conflict) {
-        return res.status(409).json({ error: `Slot ${slot.date} ${slot.hour}:00 is already booked` });
-      }
-
-      const { totalPayable: price, isPeak: peak } = quoteSlots(turf, [Number(slot.hour)]).items[0];
-      const shares = paymentMode === 'split' ? Math.max(2, Number(splitShares || 4)) : 1;
+    const groupCode = holdId;
+    const bookingRef = 'BK-' + groupCode;
+    const documents = quote.items.map((slot, idx) => {
+      const { totalPayable: price, isPeak: peak } = slot;
+      const shares = paymentMode === 'split' ? splitShares : 1;
       const perShare = Math.round(price / shares);
-      const cap = captainName || defaultCaptain;
+      const cap = user.name;
 
       const teammates = [];
       for (let i = 0; i < shares; i++) {
@@ -114,10 +125,13 @@ router.post('/', async (req, res, next) => {
         });
       }
 
-      const doc = await Booking.create({
-        id: `BK-${groupCode}${slots.length > 1 ? `-${idx + 1}` : ''}`,
-        turfId: slot.turfId,
-        date: slot.date,
+      return {
+        id: bookingRef + (hours.length > 1 ? '-' + (idx + 1) : ''),
+        bookingRef,
+        playerId: user._id,
+        ...(paymentMode === 'full' && idx === 0 && { paymentRef: req.verifiedPayment.transactionRef }),
+        turfId,
+        date,
         hour: Number(slot.hour),
         teamName: teamName || defaultTeam,
         captainName: cap,
@@ -129,13 +143,28 @@ router.post('/', async (req, res, next) => {
         splitPaidShares: 1,
         splitLink: paymentMode === 'split' ? `https://turfarena.app/pay/TA-${groupCode}` : '',
         teammates
-      });
-      created.push(doc.toObject());
-    }
+      };
+    });
+
+    let created;
+    await Booking.init();
+    await Booking.db.transaction(async session => {
+      const consumed = await SlotHold.deleteMany({
+        ...selection, expiresAt: { $gt: new Date() }
+      }, { session });
+      if (consumed.deletedCount !== hours.length) {
+        throw new Error('HOLD_EXPIRED');
+      }
+      created = await Booking.insertMany(documents, { session });
+    });
 
     const state = await getHydratedState();
-    res.status(201).json({ created, state });
+    res.status(201).json({ bookingRef, totalPayable: quote.totalPayable, created, state });
   } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Slot or payment already used. Check My Bookings.' });
+    if (err.message === 'HOLD_EXPIRED') {
+      return res.status(409).json({ error: 'Hold expired or unavailable. Reopen checkout.' });
+    }
     next(err);
   }
 });
@@ -278,6 +307,11 @@ router.post('/:id/split-pay', async (req, res, next) => {
       return res.status(409).json({ error: 'Duplicate transaction reference' });
     }
 
+    // Keep the optional split simulator isolated from full-payment checkout.
+    if (!require('fs').existsSync(require('path').join(__dirname, '../utils/paymentSimulator.js'))) {
+      return res.status(503).json({ error: 'Split payment service unavailable.' });
+    }
+    const { simulatePayment } = require('../utils/paymentSimulator');
     const simResult = simulatePayment({
       amount: contribution,
       outcome: req.body.simulatedOutcome || 'success'

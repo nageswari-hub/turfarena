@@ -241,7 +241,7 @@
         let badgeClass = 'badge-offpeak';
         if (info.status === 'available' && info.isPeak) badgeClass = 'badge-peak';
         else if (info.status === 'booked') badgeClass = 'badge-booked';
-        else if (info.status === 'split_pending') badgeClass = 'badge-split';
+        else if (info.status === 'split_pending' || info.status === 'in checkout') badgeClass = 'badge-split';
         else if (info.status === 'tournament') badgeClass = 'badge-tournament';
         else if (info.status === 'rain_affected' || info.status === 'maintenance') badgeClass = 'badge-rain';
 
@@ -318,6 +318,7 @@
           <span class="badge badge-offpeak">Off-Peak Open</span>
           <span class="badge badge-peak">Peak Pricing</span>
           <span class="badge badge-split">Split Pending</span>
+          <span class="badge badge-split">In Checkout</span>
           <span class="badge badge-booked">Booked</span>
           <span class="badge badge-tournament">Tournament Reserved</span>
           <span class="badge badge-rain">Rain / Maintenance</span>
@@ -331,6 +332,11 @@
     container.querySelector('#venueInfoBtn').addEventListener('click', () => openVenueInfo(turf, helpers));
     if (!rows) {
       loadSlots(container.querySelector('.slot-grid'), helpers, venues, turf.id, state.selectedDate);
+    } else if (rows.some(row => row.expiresAt)) {
+      const grid = container.querySelector('.slot-grid');
+      setTimeout(() => {
+        if (grid.isConnected) helpers.rerender();
+      }, 15000);
     }
 
     container.querySelector('#playerDateInput').addEventListener('change', (e) => {
@@ -457,6 +463,36 @@
   function openBookingModal(turf, hours, quote, helpers) {
     const totalAmount = quote.totalPayable;
     const state = S.getState();
+    const slots = hours.map(hour => ({ turfId: turf.id, date: state.selectedDate, hour }));
+    const headers = S.getAuthHeaders();
+    let holdId, timer, deadline;
+    let closed = false;
+    let submitting = false;
+
+    async function release() {
+      clearInterval(timer);
+      if (!holdId) return;
+      const id = holdId;
+      holdId = null;
+      try {
+        const result = await fetch('/api/slots/release', {
+          method: 'POST', headers, body: JSON.stringify({ holdId: id }), keepalive: true
+        });
+        if (!result.ok && result.status !== 404) throw new Error();
+      } catch {
+        helpers.toast('Could not release the hold. It will expire automatically.', 'danger');
+      } finally {
+        helpers.rerender();
+      }
+    }
+
+    function cancel() {
+      closed = true;
+      window.removeEventListener('pagehide', cancel);
+      clearInterval(timer);
+      if (!submitting) release();
+    }
+
     helpers.openModal(`
       <div class="modal-header">
         <div>
@@ -474,11 +510,11 @@
         <div class="field">
           <label>Payment Option</label>
           <select class="select" id="bkPaymentMode">
-            <option value="split">Split-Payment Link for Team</option>
             <option value="full">Pay Full Amount (${S.formatINR(totalAmount)})</option>
+            <option value="split">Split-Payment Link for Team</option>
           </select>
         </div>
-        <div class="field" id="bkSharesWrap">
+        <div class="field" id="bkSharesWrap" style="display:none">
           <label>Split Across Teammates (including Captain)</label>
           <select class="select" id="bkShares">
             ${[2, 4, 5, 6, 7, 8, 10]
@@ -495,35 +531,95 @@
             100% refund &ge; ${state.rules.fullRefundHours}h before kickoff • ${state.rules.partialRefundPercent}% refund ${state.rules.partialRefundHours}h–${state.rules.fullRefundHours}h before • Auto 100% credit on rain disruption.
           </div>
         </div>
-        <button class="btn btn-primary btn-full" id="confirmBookingSubmit">Confirm Booking (${S.formatINR(totalAmount)})</button>
+        <div id="holdClock" class="badge badge-peak" role="timer">Reserving selected slots…</div>
+        <div id="bookingError" role="alert" class="text-sm"></div>
+        <button class="btn btn-primary btn-full" id="confirmBookingSubmit" disabled>Confirm Full Payment (${S.formatINR(totalAmount)})</button>
       </div>
-    `);
+    `, cancel);
+    window.addEventListener('pagehide', cancel);
+    const clock = document.getElementById('holdClock');
+    const submit = document.getElementById('confirmBookingSubmit');
+    function tick() {
+      const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      if (!seconds) {
+        clearInterval(timer);
+        submit.disabled = true;
+        clock.textContent = 'Hold expired. Close and select your slots again.';
+        if (!submitting) helpers.rerender();
+        return;
+      }
+      const pad = n => String(n).padStart(2, '0');
+      clock.textContent = 'Held for ' + pad(Math.floor(seconds / 60)) + ':' + pad(seconds % 60);
+    }
+
+    async function reserve() {
+      const started = Date.now();
+      try {
+        const response = await fetch('/api/slots/hold', {
+          method: 'POST', headers, body: JSON.stringify({ slots })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(response.status === 401 ? 'Sign in to reserve slots.' : data.error);
+        holdId = data.holdId;
+        if (closed) return release();
+        deadline = started + Date.parse(data.expiresAt) - Date.parse(data.serverTime);
+        submit.disabled = false;
+        timer = setInterval(tick, 1000);
+        tick();
+      } catch (err) {
+        if (closed) return;
+        clock.textContent = err.message || 'Unable to reserve slots.';
+        helpers.rerender();
+      }
+    }
+    reserve();
 
     const modeSelect = document.getElementById('bkPaymentMode');
     const sharesWrap = document.getElementById('bkSharesWrap');
     modeSelect.addEventListener('change', () => {
       sharesWrap.style.display = modeSelect.value === 'split' ? 'flex' : 'none';
+      submit.textContent = modeSelect.value === 'split' ? 'Create Split Link' : `Confirm Full Payment (${S.formatINR(totalAmount)})`;
     });
 
-    document.getElementById('confirmBookingSubmit').addEventListener('click', () => {
+    submit.addEventListener('click', async () => {
+      if (!holdId || submitting || closed || Date.now() >= deadline) return;
+      submitting = true;
+      submit.disabled = true;
+      modeSelect.disabled = true;
+      submit.textContent = modeSelect.value === 'full' ? 'Verifying payment…' : 'Creating split booking…';
       const teamName = document.getElementById('bkTeamName').value.trim() || state.playerProfile.team;
       const paymentMode = modeSelect.value;
       const splitShares = Number(document.getElementById('bkShares').value);
-      const slots = hours.map((h) => ({ turfId: turf.id, date: state.selectedDate, hour: h }));
-      const created = S.createBookings(slots, {
-        quote,
-        teamName,
-        captainName: state.playerProfile.name,
-        paymentMode,
-        splitShares
-      });
+      let created;
+      try {
+        created = await S.createBookings(slots, { holdId, teamName, paymentMode, splitShares });
+      } catch (err) {
+        submitting = false;
+        document.getElementById('bookingError')?.replaceChildren(err.message);
+        submit.textContent = 'Booking not confirmed';
+        clock.textContent = 'Reopen checkout to try again.';
+        await release();
+        return;
+      }
+      holdId = null;
       selectedHours.clear();
+      helpers.rerender();
+      if (closed) return;
       helpers.closeModal();
-      helpers.toast(
-        paymentMode === 'split'
-          ? `Split-payment link created for ${created.length} slot(s)!`
-          : `Confirmed ${created.length} booking(s) for ${teamName}!`
-      );
+      if (paymentMode === 'full') {
+        helpers.openModal(`
+          <div class="modal-header">
+            <h3>Booking confirmed</h3>
+            <button class="btn btn-ghost btn-sm" id="closeModalBtn">Close</button>
+          </div>
+          <p>Booking reference · <strong>${S.escapeHTML(created[0].bookingRef)}</strong></p>
+          <p>${S.escapeHTML(turf.name)} · ${S.escapeHTML(state.selectedDate)}</p>
+          <p>${hours.map(S.formatHour).join(', ')}</p>
+          <strong>Paid ${S.formatINR(created.reduce((sum, booking) => sum + booking.amount, 0))}</strong>
+        `);
+        return;
+      }
+      helpers.toast(`Split-payment link created for ${created.length} slot(s)!`);
       if (paymentMode === 'split' && created[0]) {
         openSplitPayModal(created[0].id, helpers);
       }

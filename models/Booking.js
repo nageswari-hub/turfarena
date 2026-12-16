@@ -28,6 +28,9 @@ const bookingSchema = new mongoose.Schema(
     hour: { type: Number, required: true },
     teamName: { type: String, required: true },
     captainName: { type: String, required: true },
+    playerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    bookingRef: String,
+    paymentRef: String,
     amount: { type: Number, required: true },
     isPeak: { type: Boolean, default: false },
     paymentMode: { type: String, enum: ['full', 'split'], default: 'full' },
@@ -46,5 +49,12 @@ const bookingSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+bookingSchema.index({ turfId: 1, date: 1, hour: 1 }, {
+  unique: true,
+  partialFilterExpression: { status: { $in: ['confirmed', 'split_pending'] } }
+});
+// Only the first hour carries the payment reference for the whole checkout.
+bookingSchema.index({ paymentRef: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model('Booking', bookingSchema);

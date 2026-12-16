@@ -247,7 +247,10 @@
     });
   }
 
-  function openModal(html) {
+  let modalCleanup;
+  function openModal(html, onClose) {
+    modalCleanup?.();
+    modalCleanup = onClose;
     modalCard.innerHTML = html;
     modalBackdrop.classList.remove('hidden');
     const closeBtn = modalCard.querySelector('#closeModalBtn');
@@ -255,6 +258,8 @@
   }
 
   function closeModal() {
+    modalCleanup?.();
+    modalCleanup = null;
     if (modalBackdrop.classList.contains('profile-open')) {
       modalBackdrop.classList.remove('profile-open');
       userBadge.focus();
