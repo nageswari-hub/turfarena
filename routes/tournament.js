@@ -1,9 +1,3 @@
-Analyzed tournament.js:L1-80
-Analyzed tournament.js:L280-380
-
-Here is the resolved full code combining both `feat/16-team-bracket` (16-team support) and `main` (registered/seeded team filtering), plus the missing `mongoose` import and `findTournamentByIdOrCode` helper used by `PUT /:id/seeds`:
-
-```js
 const express = require('express');
 const mongoose = require('mongoose');
 const Tournament = require('../models/Tournament');
@@ -18,8 +12,8 @@ const SPORT_RULEBOOK_PRESETS = {
 
 async function findTournamentByIdOrCode(id) {
   if (mongoose.Types.ObjectId.isValid(id)) {
-    const byObjectId = await Tournament.findById(id);
-    if (byObjectId) return byObjectId;
+    const byObjId = await Tournament.findById(id);
+    if (byObjId) return byObjId;
   }
   return Tournament.findOne({ id });
 }
@@ -495,6 +489,86 @@ router.post('/matches/:id/finalize', async (req, res, next) => {
   }
 });
 
+router.get('/:id/teams', async (req, res, next) => {
+  try {
+    const tournament = await findTournamentByIdOrCode(req.params.id);
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+    res.json({ teams: tournament.registeredTeams || [] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/teams', async (req, res, next) => {
+  try {
+    const { teamName, captain, paidEntry } = req.body;
+    if (!teamName || !String(teamName).trim() || !captain || !String(captain).trim()) {
+      return res.status(400).json({ error: 'teamName and captain are required.' });
+    }
+
+    const tournament = await findTournamentByIdOrCode(req.params.id);
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+
+    const normalizedName = String(teamName).trim().toLowerCase();
+    const duplicate = (tournament.registeredTeams || []).some(
+      (t) => t.teamName.trim().toLowerCase() === normalizedName
+    );
+    if (duplicate) {
+      return res.status(409).json({ error: 'Team is already registered for this tournament.' });
+    }
+
+    tournament.registeredTeams.push({
+      teamName: String(teamName).trim(),
+      captain: String(captain).trim(),
+      paidEntry: Boolean(paidEntry),
+      status: 'pending'
+    });
+    await tournament.save();
+
+    const createdTeam = tournament.registeredTeams[tournament.registeredTeams.length - 1];
+    const state = await getHydratedState();
+    res.status(201).json({ team: createdTeam, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/:id/teams/:teamId', async (req, res, next) => {
+  try {
+    const { id, teamId } = req.params;
+    const { status, paidEntry } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(teamId)) {
+      return res.status(400).json({ error: 'Invalid team ID.' });
+    }
+
+    if (status !== undefined && !['pending', 'approved', 'rejected'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid status. Must be pending, approved, or rejected.' });
+    }
+
+    const tournament = await findTournamentByIdOrCode(id);
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+
+    const team = tournament.registeredTeams.id(teamId);
+    if (!team) return res.status(404).json({ error: 'Registered team not found' });
+
+    const statusUnchanged = status === undefined || team.status === status;
+    const paidUnchanged = paidEntry === undefined || team.paidEntry === Boolean(paidEntry);
+    if (statusUnchanged && paidUnchanged) {
+      return res.status(409).json({ error: `Team is already ${team.status} with no changes.` });
+    }
+
+    if (status !== undefined) team.status = status;
+    if (paidEntry !== undefined) team.paidEntry = Boolean(paidEntry);
+
+    await tournament.save();
+    const state = await getHydratedState();
+    res.json({ team, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.put('/:id/seeds', async (req, res, next) => {
   try {
     const { id } = req.params;
@@ -558,4 +632,3 @@ router.put('/:id/seeds', async (req, res, next) => {
 });
 
 module.exports = router;
-```
