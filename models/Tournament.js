@@ -68,6 +68,10 @@ const tournamentSchema = new mongoose.Schema(
     name: { type: String, required: true },
     sport: { type: String, required: true },
     format: { type: Number, enum: [4, 8, 16], default: 8 },
+    status: { type: String, enum: ['active', 'completed'], default: 'active' },
+    champion: { type: String, default: '' },
+    completedAt: { type: Date, default: null },
+    finalMatchId: { type: String, default: null },
     turfId: { type: String, required: true },
     date: { type: String, required: true },
     rulebook: {
