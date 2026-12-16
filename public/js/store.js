@@ -1090,6 +1090,14 @@
     );
   }
 
+  function transitionMatchLifecycle(matchId, nextState) {
+    return syncApi(
+      `/api/tournament/matches/${encodeURIComponent(matchId)}/lifecycle`,
+      'PATCH',
+      { nextState }
+    );
+  }
+
   function updateMatchScore(matchId, side, delta) {
     const m = state.tournament.matches.find((item) => item.id === matchId);
     if (!m || m.status === 'completed') return null;
@@ -1507,6 +1515,7 @@
     generateBracket,
     updateTeamSeeds,
     updateMatchScore,
+    transitionMatchLifecycle,
     setMatchStatus,
     addMatchEvent,
     finalizeMatch,
