@@ -32,6 +32,15 @@ const matchSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const rulebookSchema = new mongoose.Schema(
+  {
+    halfDuration: { type: Number, required: true, min: 1, max: 180 },
+    maxSquadSize: { type: Number, required: true, min: 1, max: 30 },
+    scoringType: { type: String, enum: ['goals', 'runs'], required: true }
+  },
+  { _id: false }
+);
+
 const tournamentSchema = new mongoose.Schema(
   {
     id: { type: String, required: true, unique: true },
@@ -40,6 +49,14 @@ const tournamentSchema = new mongoose.Schema(
     format: { type: Number, enum: [4, 8], default: 8 },
     turfId: { type: String, required: true },
     date: { type: String, required: true },
+    rulebook: {
+      type: rulebookSchema,
+      default: () => ({
+        halfDuration: 45,
+        maxSquadSize: 11,
+        scoringType: 'goals'
+      })
+    },
     teams: [{ type: String }],
     matches: [matchSchema]
   },

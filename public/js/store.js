@@ -384,7 +384,7 @@
     if (!apiConnected) return;
     fetch(path, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: body ? JSON.stringify(body) : undefined
     })
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
@@ -401,6 +401,7 @@
   async function init() {
     if (!CAN_USE_API) {
       apiConnected = false;
+      restoreSession();
       notify();
       return false;
     }
@@ -416,10 +417,12 @@
       const remoteState = await stateRes.json();
       apiConnected = true;
       state = remoteState;
+      restoreSession();
       notify();
       return true;
     } catch (e) {
       apiConnected = false;
+      restoreSession();
       notify();
       return false;
     }
@@ -711,7 +714,7 @@
     syncApi('/api/owner/rules', 'PUT', newRules);
   }
 
-  function generateBracket({ name, sport, format, turfId, date, teams, shuffle }) {
+  function generateBracket({ name, sport, format, turfId, date, teams, shuffle, rulebook }) {
     const count = Number(format) === 4 ? 4 : 8;
     let pool = teams
       .map((t) => t.trim())
@@ -864,13 +867,19 @@
       );
     }
 
+    const defaultRulebook = String(sport || '').toLowerCase().includes('cricket')
+      ? { halfDuration: 20, maxSquadSize: 8, scoringType: 'runs' }
+      : { halfDuration: 45, maxSquadSize: 11, scoringType: 'goals' };
+    const resolvedRulebook = rulebook || defaultRulebook;
+
     state.tournament = {
       id: `TRN-${Math.floor(1000 + Math.random() * 9000)}`,
       name: name || 'TurfArena Open Cup',
-      sport: sport || '7v7 Football',
+      sport: sport || 'Football',
       format: count,
       turfId,
       date,
+      rulebook: resolvedRulebook,
       teams: pool,
       matches
     };
@@ -882,6 +891,7 @@
       format: count,
       turfId,
       date,
+      rulebook: resolvedRulebook,
       teams: pool,
       shuffle: false
     });
@@ -919,9 +929,17 @@
       type,
       detail: detail || 'Match Event'
     });
-    if (type === 'Goal' || type === 'Penalty Goal') {
-      if (team === m.teamA) m.scoreA += 1;
-      if (team === m.teamB) m.scoreB += 1;
+    const scoreDeltaByEvent = {
+      Goal: 1,
+      'Penalty Goal': 1,
+      '+1 Run': 1,
+      '+4 Runs': 4,
+      '+6 Runs': 6
+    };
+    const delta = scoreDeltaByEvent[type] || 0;
+    if (delta > 0) {
+      if (team === m.teamA) m.scoreA += delta;
+      if (team === m.teamB) m.scoreB += delta;
     }
     notify();
     syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/events`, 'POST', {
@@ -1031,6 +1049,87 @@
     syncApi('/api/reset', 'POST', {});
   }
 
+  const AUTH_STORAGE_KEY = 'turfarena_auth_v1';
+
+  function loadAuth() {
+    try {
+      const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      if (data.token && data.user) return data;
+      return null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function saveAuth(auth) {
+    try {
+      if (auth) {
+        localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(auth));
+      } else {
+        localStorage.removeItem(AUTH_STORAGE_KEY);
+      }
+    } catch (e) {
+      // Ignore storage quota errors
+    }
+  }
+
+  function applyAuth(auth) {
+    if (auth && auth.token && auth.user) {
+      state.auth = auth;
+      state.playerProfile = {
+        name: auth.user.name,
+        team: auth.user.teamName || 'Striker FC',
+        walletBalance: 0,
+        walletHistory: []
+      };
+    } else {
+      delete state.auth;
+      state.playerProfile = createInitialState().playerProfile;
+    }
+    notify();
+  }
+
+  async function loginUser({ email, password }) {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const error = new Error(data.error || data.errors?.[0] || 'Login failed');
+      error.status = res.status;
+      error.details = data.errors || data;
+      throw error;
+    }
+    const auth = { token: data.token, user: data.user };
+    saveAuth(auth);
+    applyAuth(auth);
+    return data;
+  }
+
+  function logoutUser() {
+    saveAuth(null);
+    applyAuth(null);
+  }
+
+  function restoreSession() {
+    const auth = loadAuth();
+    if (auth) {
+      applyAuth(auth);
+    }
+    return !!auth;
+  }
+
+  function getAuthHeaders() {
+    if (state.auth?.token) {
+      return { 'Authorization': `Bearer ${state.auth.token}`, 'Content-Type': 'application/json' };
+    }
+    return { 'Content-Type': 'application/json' };
+  }
+
   async function registerUser({ name, email, password, role, teamName }) {
     const res = await fetch('/api/auth/register', {
       method: 'POST',
@@ -1083,6 +1182,10 @@
     finalizeMatch,
     computeAnalytics,
     resetDemo,
-    registerUser
+    registerUser,
+    loginUser,
+    logoutUser,
+    restoreSession,
+    getAuthHeaders
   };
 })(window);

@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const express = require('express');
 const Turf = require('../models/Turf');
 const Booking = require('../models/Booking');
@@ -5,6 +6,15 @@ const PlatformConfig = require('../models/PlatformConfig');
 const { getHydratedState, todayISO } = require('../utils/seed');
 
 const router = express.Router();
+
+async function generateUniqueSplitToken(maxAttempts = 5) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const token = crypto.randomBytes(16).toString('hex');
+    const existing = await Booking.exists({ splitToken: token });
+    if (!existing) return token;
+  }
+  throw new Error('Failed to generate a unique split payment token');
+}
 
 function isPeakHour(turf, hour) {
   return hour >= Number(turf.peakStart) && hour <= Number(turf.peakEnd);
@@ -53,9 +63,10 @@ router.post('/', async (req, res, next) => {
       return res.status(400).json({ error: 'At least one slot is required' });
     }
 
-    const config = await PlatformConfig.findOne({ key: 'default' }).lean();
-    const defaultTeam = config?.playerProfile?.team || 'Striker FC';
-    const defaultCaptain = config?.playerProfile?.name || 'Arjun Kapoor';
+    // Use authenticated user's info
+    const user = req.user;
+    const defaultTeam = user.teamName || user.name;
+    const defaultCaptain = user.name;
     const groupCode = Math.floor(1000 + Math.random() * 9000);
     const created = [];
 
@@ -91,22 +102,38 @@ router.post('/', async (req, res, next) => {
         });
       }
 
-      const doc = await Booking.create({
-        id: `BK-${groupCode}${slots.length > 1 ? `-${idx + 1}` : ''}`,
-        turfId: slot.turfId,
-        date: slot.date,
-        hour: Number(slot.hour),
-        teamName: teamName || defaultTeam,
-        captainName: cap,
-        amount: price,
-        isPeak: peak,
-        paymentMode: paymentMode === 'split' ? 'split' : 'full',
-        status: paymentMode === 'split' ? 'split_pending' : 'confirmed',
-        splitTotalShares: shares,
-        splitPaidShares: 1,
-        splitLink: paymentMode === 'split' ? `https://turfarena.app/pay/TA-${groupCode}` : '',
-        teammates
-      });
+      const isSplit = paymentMode === 'split';
+      let doc;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const splitToken = isSplit ? await generateUniqueSplitToken() : undefined;
+        try {
+          doc = await Booking.create({
+            id: `BK-${groupCode}${slots.length > 1 ? `-${idx + 1}` : ''}`,
+            turfId: slot.turfId,
+            date: slot.date,
+            hour: Number(slot.hour),
+            teamName: teamName || defaultTeam,
+            captainName: cap,
+            amount: price,
+            isPeak: peak,
+            paymentMode: isSplit ? 'split' : 'full',
+            status: isSplit ? 'split_pending' : 'confirmed',
+            splitTotalShares: shares,
+            splitPaidShares: 1,
+            ...(isSplit ? { splitToken, splitLink: `/pay/${splitToken}` } : { splitLink: '' }),
+            teammates
+          });
+          break;
+        } catch (createErr) {
+          const isTokenCollision =
+            createErr &&
+            createErr.code === 11000 &&
+            createErr.keyPattern &&
+            createErr.keyPattern.splitToken;
+          if (isTokenCollision && attempt < 4) continue;
+          throw createErr;
+        }
+      }
       created.push(doc.toObject());
     }
 
@@ -154,6 +181,11 @@ router.post('/:id/cancel', async (req, res, next) => {
       return res.status(400).json({ error: 'Booking is already closed' });
     }
 
+    // Only captain can cancel their own booking
+    if (booking.captainName !== req.user.name) {
+      return res.status(403).json({ error: 'Only the captain can cancel this booking' });
+    }
+
     const config = await PlatformConfig.findOne({ key: 'default' });
     const calc = calculateRefund(booking, config.rules);
 
@@ -162,15 +194,9 @@ router.post('/:id/cancel', async (req, res, next) => {
     booking.refundNote = calc.ruleApplied;
     await booking.save();
 
-    if (calc.refundAmount > 0 && booking.captainName === config.playerProfile.name) {
-      config.playerProfile.walletBalance += calc.refundAmount;
-      config.playerProfile.walletHistory.unshift({
-        id: `TXN-${Math.floor(100 + Math.random() * 900)}`,
-        date: todayISO(0),
-        label: `Cancellation Refund (${booking.id})`,
-        amount: calc.refundAmount
-      });
-      await config.save();
+    if (calc.refundAmount > 0 && booking.captainName === req.user.name) {
+      // Note: wallet balance is now stored per-user, not in config
+      // This would need a User model update to track wallet
     }
 
     const state = await getHydratedState();
