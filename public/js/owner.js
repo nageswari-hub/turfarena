@@ -338,6 +338,10 @@
             <input class="input" type="number" id="peakRateInput" value="${turf.peakRate}" />
           </div>
           <div class="field">
+            <label for="taxPercentInput">Tax (%)</label>
+            <input class="input" type="number" id="taxPercentInput" min="0" max="100" step="any" placeholder="Not configured" value="${turf.taxPercent ?? ''}" />
+          </div>
+          <div class="field">
             <label>Peak Start Hour (0–23)</label>
             <input class="input" type="number" id="peakStartInput" value="${turf.peakStart}" />
           </div>
@@ -421,6 +425,7 @@
         S.updateTurfPricing(turf.id, {
           offPeakRate: container.querySelector('#offPeakRateInput').value,
           peakRate: container.querySelector('#peakRateInput').value,
+          taxPercent: container.querySelector('#taxPercentInput').value,
           peakStart: container.querySelector('#peakStartInput').value,
           peakEnd: container.querySelector('#peakEndInput').value
         });

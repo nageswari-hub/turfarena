@@ -180,6 +180,10 @@ router.put('/turfs/:id/pricing', async (req, res, next) => {
     const peak = Number(req.body.peakRate);
     const start = Number(req.body.peakStart);
     const end = Number(req.body.peakEnd);
+    const { taxPercent } = req.body;
+    if (taxPercent != null && (!Number.isFinite(taxPercent) || taxPercent < 0 || taxPercent > 100)) {
+      return res.status(400).json({ error: 'Tax must be a percentage from 0 to 100.' });
+    }
 
     if (!Number.isFinite(offPeak) || offPeak <= 0 || !Number.isFinite(peak) || peak <= 0) {
       return res.status(400).json({ error: 'Off-peak and peak rates must be greater than 0' });
@@ -197,6 +201,7 @@ router.put('/turfs/:id/pricing', async (req, res, next) => {
         offPeakRate: offPeak,
         peakRate: peak,
         peakStart: start,
+        ...(taxPercent !== undefined && { taxPercent }),
         peakEnd: end
       },
       { new: true }
