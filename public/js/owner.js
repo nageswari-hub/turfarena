@@ -8,7 +8,8 @@
     return [
       { id: 'analytics', label: 'Venue Occupancy Analytics', badge: '' },
       { id: 'inventory', label: 'Slot Grid & Peak Pricing', badge: '' },
-      { id: 'rules', label: 'Cancellation & Rain Rules', badge: rainCount ? `${rainCount} rain` : '' }
+      { id: 'rules', label: 'Cancellation & Rain Rules', badge: rainCount ? `${rainCount} rain` : '' },
+      { id: 'venue', label: 'Venue Profile', badge: '' }
     ];
   }
 
@@ -17,6 +18,8 @@
       renderInventory(container, helpers);
     } else if (tab === 'rules') {
       renderRules(container, helpers);
+    } else if (tab === 'venue') {
+      renderVenueProfile(container, helpers);
     } else {
       renderAnalytics(container, helpers);
     }
@@ -184,7 +187,7 @@
   function renderInventory(container, helpers) {
     const state = S.getState();
     const turf = S.getTurf(state.selectedTurfId);
-    const hours = Array.from({ length: 18 }, (_, i) => i + 6);
+    const hours = S.getOperatingHours();
 
     const slotControls = hours
       .map((hour) => {
@@ -424,6 +427,89 @@
         `Rain disruption declared (${S.formatHour(start)} to ${S.formatHour(end)}). ${refunded} booking(s) refunded.`,
         'danger'
       );
+    });
+  }
+
+  function renderVenueProfile(container, helpers) {
+    const state = S.getState();
+    const v = state.venue || {};
+    const hourOpts = (sel) =>
+      Array.from({ length: 24 }, (_, h) => {
+        const lbl = `${String(h).padStart(2, '0')}:00`;
+        return `<option value="${h}" ${Number(sel) === h ? 'selected' : ''}>${lbl}</option>`;
+      }).join('');
+
+    container.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Venue Onboarding &amp; Profile Settings</h2>
+            <p class="card-sub">Edit complex details and operating hours (dynamically updates Player &amp; Owner slot grids).</p>
+          </div>
+        </div>
+        <form id="venueProfileForm" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="field-row">
+            <div class="field" style="flex:2;">
+              <label>Complex / Venue Name</label>
+              <input class="input" required id="vpComplexName" value="${S.escapeHTML(v.complexName || '')}" />
+            </div>
+            <div class="field" style="flex:1;">
+              <label>Owner Name</label>
+              <input class="input" id="vpOwnerName" value="${S.escapeHTML(v.ownerName || '')}" />
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field" style="flex:1;">
+              <label>Contact Phone</label>
+              <input class="input" id="vpPhone" value="${S.escapeHTML(v.contactPhone || '')}" />
+            </div>
+            <div class="field" style="flex:1;">
+              <label>Contact Email</label>
+              <input class="input" type="email" id="vpEmail" value="${S.escapeHTML(v.contactEmail || '')}" />
+            </div>
+            <div class="field" style="flex:1;">
+              <label>GSTIN</label>
+              <input class="input" id="vpGstin" value="${S.escapeHTML(v.gstin || '')}" />
+            </div>
+          </div>
+          <div class="field">
+            <label>Venue Address</label>
+            <input class="input" id="vpAddress" value="${S.escapeHTML(v.address || '')}" />
+          </div>
+          <div class="field-row">
+            <div class="field" style="flex:1;">
+              <label>Opening Hour</label>
+              <select class="select" id="vpOpenHour">${hourOpts(v.openHour ?? 6)}</select>
+            </div>
+            <div class="field" style="flex:1;">
+              <label>Closing Hour (Last Slot Start)</label>
+              <select class="select" id="vpCloseHour">${hourOpts(v.closeHour ?? 23)}</select>
+            </div>
+          </div>
+          <div>
+            <button type="submit" class="btn btn-amber">Save Venue Profile</button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    container.querySelector('#venueProfileForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      try {
+        S.updateVenueProfile({
+          complexName: container.querySelector('#vpComplexName').value,
+          ownerName: container.querySelector('#vpOwnerName').value,
+          contactPhone: container.querySelector('#vpPhone').value,
+          contactEmail: container.querySelector('#vpEmail').value,
+          address: container.querySelector('#vpAddress').value,
+          gstin: container.querySelector('#vpGstin').value,
+          openHour: Number(container.querySelector('#vpOpenHour').value),
+          closeHour: Number(container.querySelector('#vpCloseHour').value)
+        });
+        helpers.toast('Venue profile & operating hours updated!');
+      } catch (err) {
+        helpers.toast(err.message, 'danger');
+      }
     });
   }
 

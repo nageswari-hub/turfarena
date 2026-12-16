@@ -27,7 +27,7 @@
   function renderSlotGrid(container, helpers) {
     const state = S.getState();
     const turf = S.getTurf(state.selectedTurfId);
-    const hours = Array.from({ length: 18 }, (_, i) => i + 6);
+    const hours = S.getOperatingHours();
 
     const kpis = `
       <div class="kpi-grid">
