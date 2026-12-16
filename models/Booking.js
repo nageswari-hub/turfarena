@@ -55,6 +55,14 @@ const bookingSchema = new mongoose.Schema(
     splitPaidShares: { type: Number, default: 1 },
     splitLink: { type: String, default: '' },
     teammates: [teammateSchema],
+    pricingBreakdown: {
+      baseAmount: { type: Number },
+      platformFee: { type: Number, default: 0 },
+      gstAmount: { type: Number, default: 0 },
+      totalAmount: { type: Number },
+      platformFeePercent: { type: Number, default: 0 },
+      gstPercent: { type: Number, default: 0 }
+    },
     paymentTransactions: [paymentTransactionSchema],
     splitReminders: [splitReminderSchema],
     refundAmount: { type: Number, default: 0 },
