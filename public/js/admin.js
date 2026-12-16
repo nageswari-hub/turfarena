@@ -332,6 +332,7 @@
             <div class="field">
               <label>Bracket Size</label>
               <select class="select" id="trnFormatSelect">
+                <option value="16" ${trn.format === 16 ? 'selected' : ''}>16-Team Mega Knockout</option>
                 <option value="8" ${trn.format === 8 ? 'selected' : ''}>8-Team Knockout</option>
                 <option value="4" ${trn.format === 4 ? 'selected' : ''}>4-Team Knockout</option>
               </select>

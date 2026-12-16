@@ -46,7 +46,7 @@ const tournamentSchema = new mongoose.Schema(
     id: { type: String, required: true, unique: true },
     name: { type: String, required: true },
     sport: { type: String, required: true },
-    format: { type: Number, enum: [4, 8], default: 8 },
+    format: { type: Number, enum: [4, 8, 16], default: 8 },
     turfId: { type: String, required: true },
     date: { type: String, required: true },
     rulebook: {
