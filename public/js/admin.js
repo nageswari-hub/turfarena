@@ -213,11 +213,11 @@
                              <option value="+6 Runs">+6 Runs (+6 score)</option>
                              <option value="Wicket">Wicket</option>
                              <option value="MVP Highlight">MVP Highlight</option>`
-                          : `<option value="Goal">Goal (+1 score)</option>
-                             <option value="Penalty Goal">Penalty Goal (+1 score)</option>
-                             <option value="Yellow Card">Yellow Card</option>
-                             <option value="Red Card">Red Card</option>
-                             <option value="MVP Highlight">MVP Highlight</option>`
+                          : `<option value="goal">Goal (+1 score)</option>
+                             <option value="yellow_card">Yellow Card</option>
+                             <option value="red_card">Red Card</option>
+                             <option value="substitution">Substitution</option>
+                             <option value="Penalty Goal">Penalty Goal (+1 score)</option>`
                       }
                     </select>
                   </div>
@@ -232,6 +232,20 @@
                 <div class="field">
                   <label>Player / Detail</label>
                   <input class="input" id="evDetail" placeholder="e.g., Arjun Kapoor (Top corner)" />
+                </div>
+                <div class="field" id="evPlayerWrap">
+                  <label>Player</label>
+                  <input class="input" id="evPlayerId" placeholder="Player name or ID" />
+                </div>
+                <div class="field-row" id="evSubWrap" style="display:none;">
+                  <div class="field" style="flex:1;">
+                    <label>Outgoing Player</label>
+                    <input class="input" id="evOutgoingPlayer" placeholder="Outgoing player" />
+                  </div>
+                  <div class="field" style="flex:1;">
+                    <label>Incoming Player</label>
+                    <input class="input" id="evIncomingPlayer" placeholder="Incoming player" />
+                  </div>
                 </div>
                 <button type="submit" class="btn btn-primary" ${!isReady || isCompleted ? 'disabled' : ''}>Add Event to Scorecard</button>
               </form>

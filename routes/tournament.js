@@ -442,19 +442,52 @@ router.patch('/matches/:id/status', async (req, res, next) => {
 
 router.post('/matches/:id/events', async (req, res, next) => {
   try {
-    const { minute, team, type, detail } = req.body;
+    const { minute, team, type, playerId = '', outgoingPlayerId = '', incomingPlayerId = '', detail } = req.body;
     const tournament = await Tournament.findOne({});
     const match = tournament?.matches.find((m) => m.id === req.params.id);
     if (!match) return res.status(404).json({ error: 'Match not found' });
 
+    if (team !== match.teamA && team !== match.teamB) {
+      return res.status(400).json({ error: 'Team does not belong to this match.' });
+    }
+
+    const minNum = Number(minute);
+    if (!Number.isFinite(minNum) || minNum < 1) {
+      return res.status(400).json({ error: 'Valid match minute (>= 1) is required.' });
+    }
+
+    if (type === 'substitution' || type === 'Substitution') {
+      if (!outgoingPlayerId || !incomingPlayerId || outgoingPlayerId === incomingPlayerId) {
+        return res.status(400).json({ error: 'Substitution requires distinct outgoingPlayerId and incomingPlayerId.' });
+      }
+    }
+
+    const duplicate = (match.events || []).some(
+      (ev) =>
+        ev.minute === minNum &&
+        ev.team === team &&
+        ev.type === type &&
+        (ev.playerId || '') === String(playerId) &&
+        (ev.outgoingPlayerId || '') === String(outgoingPlayerId)
+    );
+    if (duplicate) {
+      return res.status(409).json({ error: 'Duplicate match event.' });
+    }
+
     if (match.status === 'scheduled') match.status = 'live';
     match.events.push({
-      minute: Number(minute) || 1,
+      minute: minNum,
       team,
       type,
+      playerId: String(playerId),
+      outgoingPlayerId: String(outgoingPlayerId),
+      incomingPlayerId: String(incomingPlayerId),
+      createdBy: req.user?.email || 'admin',
+      timestamp: new Date(),
       detail: detail || 'Match Event'
     });
     const scoreDeltaByEvent = {
+      goal: 1,
       Goal: 1,
       'Penalty Goal': 1,
       '+1 Run': 1,

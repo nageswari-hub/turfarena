@@ -1,4 +1,4 @@
-Here is the complete resolved `models/Tournament.js` keeping both `bulkSlotRequests` and `hybridConfig`:
+Here is the resolved full code for `models/Tournament.js` (keeping all `matchEventSchema` fields from both `feat/match-event-logger` and `main`, and keeping default `_id` generation from `main` so event correction/deletion lookups via `match.events.id(...)` work):
 
 ```js
 const mongoose = require('mongoose');
@@ -8,6 +8,11 @@ const matchEventSchema = new mongoose.Schema(
     minute: { type: Number, required: true },
     team: { type: String, required: true },
     type: { type: String, required: true },
+    playerId: { type: String, default: '' },
+    outgoingPlayerId: { type: String, default: '' },
+    incomingPlayerId: { type: String, default: '' },
+    createdBy: { type: String, default: 'admin' },
+    timestamp: { type: Date, default: Date.now },
     detail: { type: String, default: '' },
     deleted: { type: Boolean, default: false },
     deletedBy: { type: String, default: null },
