@@ -591,6 +591,16 @@
 
     container.innerHTML = `
       <div class="card">
+        ${
+          trn.champion
+            ? `<div class="card" style="background:linear-gradient(135deg, rgba(16,185,129,0.15), rgba(139,92,246,0.15)); border:1px solid var(--accent); margin-bottom:14px; text-align:center; padding:16px;">
+                <div class="badge badge-offpeak" style="margin-bottom:6px;">TOURNAMENT CHAMPION</div>
+                <h2 style="margin:4px 0;">🏆 ${S.escapeHTML(trn.champion)}</h2>
+                <div class="text-sm muted">${S.escapeHTML(trn.name)} • Completed</div>
+              </div>`
+            : ''
+        }
+
         <div class="card-header">
           <div>
             <h2 class="card-title">Tournament Bracket Generator</h2>
@@ -727,6 +737,17 @@
       <div class="card">
         <div class="card-header">
           <div>
+            <h2 class="card-title">Live Group Standings &amp; Points Table</h2>
+            <p class="card-sub">Top 2 teams per group qualify. Updates automatically as group matches are finalized.</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="refreshStandingsBtn">Refresh Standings</button>
+        </div>
+        <div id="groupStandingsContainer" class="text-sm muted">Loading standings...</div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
             <h2 class="card-title">Generated Bracket Preview</h2>
             <p class="card-sub">Click "Score" on any fixture to jump directly to its Live Scorecard Console.</p>
           </div>
@@ -828,6 +849,50 @@
         }
       });
     }
+
+    const standingsEl = container.querySelector('#groupStandingsContainer');
+    const loadStandings = async () => {
+      if (!standingsEl || !trn?.id) return;
+      try {
+        const res = await S.fetchGroupStandings(trn.id);
+        const groups = res?.standings || [];
+        if (!groups.length) {
+          standingsEl.innerHTML = '<div class="muted text-sm">No group-stage standings available yet.</div>';
+          return;
+        }
+        standingsEl.innerHTML = `<div class="grid-2" style="gap:12px;">${groups
+          .map(
+            (g) => `
+          <div class="card" style="background:var(--bg-elevated); padding:10px; overflow-x:auto;">
+            <div style="font-weight:700; margin-bottom:8px;">${S.escapeHTML(g.groupName)}</div>
+            <table style="width:100%; border-collapse:collapse; font-size:12px;">
+              <thead>
+                <tr style="text-align:left; border-bottom:1px solid var(--border);">
+                  <th style="padding:4px;">Team</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>Pts</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${g.rows
+                  .map(
+                    (r, idx) => `
+                  <tr style="border-bottom:1px solid var(--border); ${idx < 2 ? 'background:rgba(16,185,129,0.08);' : ''}">
+                    <td style="padding:4px; font-weight:${idx < 2 ? '700' : '400'};">${S.escapeHTML(r.team)} ${idx < 2 ? '<span class="badge badge-offpeak" style="font-size:10px;">Q</span>' : ''}</td>
+                    <td>${r.P}</td><td>${r.W}</td><td>${r.D}</td><td>${r.L}</td><td>${r.GD}</td><td><strong>${r.Pts}</strong></td>
+                  </tr>`
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>`
+          )
+          .join('')}</div>`;
+      } catch {
+        standingsEl.innerHTML = '<div class="muted text-sm">Standings will appear once group stage is active.</div>';
+      }
+    };
+    loadStandings();
+    const refreshStandingsBtn = container.querySelector('#refreshStandingsBtn');
+    if (refreshStandingsBtn) refreshStandingsBtn.addEventListener('click', loadStandings);
 
     container.querySelectorAll('[data-jump-match]').forEach((btn) => {
       btn.addEventListener('click', () => {
