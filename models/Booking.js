@@ -9,6 +9,17 @@ const teammateSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const paymentTransactionSchema = new mongoose.Schema(
+  {
+    transactionRef: { type: String, required: true },
+    status: { type: String, enum: ['success', 'failed', 'pending'], required: true },
+    amount: { type: Number, required: true },
+    payerName: { type: String, default: '' },
+    createdAt: { type: Date, default: Date.now }
+  },
+  { _id: false }
+);
+
 const bookingSchema = new mongoose.Schema(
   {
     id: { type: String, required: true, unique: true },
@@ -29,6 +40,7 @@ const bookingSchema = new mongoose.Schema(
     splitPaidShares: { type: Number, default: 1 },
     splitLink: { type: String, default: '' },
     teammates: [teammateSchema],
+    paymentTransactions: [paymentTransactionSchema],
     refundAmount: { type: Number, default: 0 },
     refundNote: { type: String, default: '' }
   },
