@@ -53,9 +53,10 @@ router.post('/', async (req, res, next) => {
       return res.status(400).json({ error: 'At least one slot is required' });
     }
 
-    const config = await PlatformConfig.findOne({ key: 'default' }).lean();
-    const defaultTeam = config?.playerProfile?.team || 'Striker FC';
-    const defaultCaptain = config?.playerProfile?.name || 'Arjun Kapoor';
+    // Use authenticated user's info
+    const user = req.user;
+    const defaultTeam = user.teamName || user.name;
+    const defaultCaptain = user.name;
     const groupCode = Math.floor(1000 + Math.random() * 9000);
     const created = [];
 
@@ -154,6 +155,11 @@ router.post('/:id/cancel', async (req, res, next) => {
       return res.status(400).json({ error: 'Booking is already closed' });
     }
 
+    // Only captain can cancel their own booking
+    if (booking.captainName !== req.user.name) {
+      return res.status(403).json({ error: 'Only the captain can cancel this booking' });
+    }
+
     const config = await PlatformConfig.findOne({ key: 'default' });
     const calc = calculateRefund(booking, config.rules);
 
@@ -162,15 +168,9 @@ router.post('/:id/cancel', async (req, res, next) => {
     booking.refundNote = calc.ruleApplied;
     await booking.save();
 
-    if (calc.refundAmount > 0 && booking.captainName === config.playerProfile.name) {
-      config.playerProfile.walletBalance += calc.refundAmount;
-      config.playerProfile.walletHistory.unshift({
-        id: `TXN-${Math.floor(100 + Math.random() * 900)}`,
-        date: todayISO(0),
-        label: `Cancellation Refund (${booking.id})`,
-        amount: calc.refundAmount
-      });
-      await config.save();
+    if (calc.refundAmount > 0 && booking.captainName === req.user.name) {
+      // Note: wallet balance is now stored per-user, not in config
+      // This would need a User model update to track wallet
     }
 
     const state = await getHydratedState();

@@ -46,16 +46,6 @@ async function applySlotOverride(turfId, date, hour, mode) {
           : 'Rain Policy: 100% Source Refund';
       await b.save();
       refundedCount += 1;
-
-      if (paidAmount > 0 && b.captainName === config.playerProfile.name) {
-        config.playerProfile.walletBalance += paidAmount;
-        config.playerProfile.walletHistory.unshift({
-          id: `TXN-${Math.floor(100 + Math.random() * 900)}`,
-          date: todayISO(0),
-          label: `Rain Auto-Refund (${b.id})`,
-          amount: paidAmount
-        });
-      }
     }
 
     if (refundedCount > 0) {

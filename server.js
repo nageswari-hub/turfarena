@@ -4,6 +4,7 @@ const express = require('express');
 const cors = require('cors');
 const { connectDB } = require('./config/db');
 const { ensureSeeded } = require('./utils/seed');
+const { authMiddleware, requireRole } = require('./middleware/auth');
 
 const stateRoutes = require('./routes/state');
 const bookingRoutes = require('./routes/bookings');
@@ -19,10 +20,10 @@ app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.use('/api', stateRoutes);
-app.use('/api/bookings', bookingRoutes);
-app.use('/api/owner', ownerRoutes);
-app.use('/api/tournament', tournamentRoutes);
 app.use('/api/auth', authRoutes);
+app.use('/api/bookings', authMiddleware, bookingRoutes);
+app.use('/api/owner', authMiddleware, requireRole('owner'), ownerRoutes);
+app.use('/api/tournament', authMiddleware, requireRole('admin'), tournamentRoutes);
 
 app.use((err, req, res, next) => {
   console.error('API Error:', err);
