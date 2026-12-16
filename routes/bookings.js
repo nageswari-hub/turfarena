@@ -211,10 +211,21 @@ router.post('/:id/split-pay', async (req, res, next) => {
     }
 
     const hasCustomAmount = req.body.amount !== undefined && req.body.amount !== null && req.body.amount !== '';
+    const coverRemaining = req.body.coverRemaining === true;
     let contribution = 0;
     const updatedTeammates = booking.teammates.map((t) => t.toObject());
 
-    if (hasCustomAmount) {
+    if (coverRemaining) {
+      if (booking.captainName !== req.user.name) {
+        return res.status(403).json({ error: 'Only the captain can cover the remaining balance' });
+      }
+      contribution = remainingAmount;
+      updatedTeammates.push({
+        name: `${booking.captainName} (C - Remaining)`,
+        paid: true,
+        amount: contribution
+      });
+    } else if (hasCustomAmount) {
       contribution = Number(req.body.amount);
       if (!Number.isFinite(contribution) || contribution <= 0) {
         return res.status(400).json({ error: 'Contribution amount must be greater than 0' });
