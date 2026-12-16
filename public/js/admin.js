@@ -6,6 +6,7 @@
     const liveCount = state.tournament.matches.filter((m) => m.status === 'live').length;
     return [
       { id: 'scorecard', label: 'Live Match Scorecard Console', badge: liveCount ? 'LIVE' : '', badgeType: liveCount ? 'live' : '' },
+      { id: 'seeding', label: 'Team Seeding', badge: `${(state.tournament.registeredTeams || []).filter((t) => t.status === 'approved').length}` },
       { id: 'bracket', label: 'Tournament Bracket Generator', badge: `${state.tournament.format} Teams` }
     ];
   }
@@ -13,6 +14,8 @@
   function render(tab, container, helpers) {
     if (tab === 'bracket') {
       renderBracketGenerator(container, helpers);
+    } else if (tab === 'seeding') {
+      renderTeamSeeding(container, helpers);
     } else {
       renderScorecardConsole(container, helpers);
     }
@@ -260,6 +263,96 @@
       helpers.closeModal();
       helpers.toast(`${match.teamB} advances via shootout!`);
     });
+  }
+
+  function renderTeamSeeding(container, helpers) {
+    const state = S.getState();
+    const trn = state.tournament;
+    let approved = (trn.registeredTeams || [])
+      .filter((t) => t.status === 'approved')
+      .sort((a, b) => (a.seedRank ?? Number.MAX_SAFE_INTEGER) - (b.seedRank ?? Number.MAX_SAFE_INTEGER))
+      .map((t) => ({ ...t }));
+
+    function draw() {
+      container.innerHTML = `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Manual Seed Ranking &amp; Team Ordering</h2>
+              <p class="card-sub">${S.escapeHTML(trn.name)} • Only approved teams appear here. Seed #1 ranks highest.</p>
+            </div>
+            <button class="btn btn-primary btn-sm" id="saveSeedOrderBtn" ${approved.length === 0 ? 'disabled' : ''}>Save Seed Order</button>
+          </div>
+          ${
+            approved.length === 0
+              ? '<div class="muted text-sm" style="padding:16px 0;">No approved teams available for seeding yet.</div>'
+              : `<div style="display:flex; flex-direction:column; gap:8px;">
+                  ${approved
+                    .map(
+                      (t, idx) => `
+                    <div class="card" style="background:var(--bg-elevated); padding:10px 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+                      <div style="display:flex; align-items:center; gap:12px;">
+                        <span class="badge badge-tournament" style="font-size:13px;">Seed #${idx + 1}</span>
+                        <div>
+                          <div style="font-weight:700;">${S.escapeHTML(t.teamName)}</div>
+                          <div class="text-sm muted">Captain: ${S.escapeHTML(t.captain)}</div>
+                        </div>
+                      </div>
+                      <div style="display:flex; align-items:center; gap:8px;">
+                        <span class="badge badge-offpeak">APPROVED</span>
+                        <button class="btn btn-ghost btn-sm" data-seed-up="${idx}" ${idx === 0 ? 'disabled' : ''}>Move Up</button>
+                        <button class="btn btn-ghost btn-sm" data-seed-down="${idx}" ${idx === approved.length - 1 ? 'disabled' : ''}>Move Down</button>
+                      </div>
+                    </div>
+                  `
+                    )
+                    .join('')}
+                </div>`
+          }
+        </div>
+      `;
+
+      container.querySelectorAll('[data-seed-up]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const i = Number(btn.dataset.seedUp);
+          if (i <= 0) return;
+          [approved[i - 1], approved[i]] = [approved[i], approved[i - 1]];
+          draw();
+        });
+      });
+
+      container.querySelectorAll('[data-seed-down]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const i = Number(btn.dataset.seedDown);
+          if (i >= approved.length - 1) return;
+          [approved[i], approved[i + 1]] = [approved[i + 1], approved[i]];
+          draw();
+        });
+      });
+
+      const saveBtn = container.querySelector('#saveSeedOrderBtn');
+      if (saveBtn) {
+        saveBtn.addEventListener('click', async () => {
+          saveBtn.disabled = true;
+          saveBtn.textContent = 'Saving...';
+          try {
+            const payload = approved.map((t, idx) => ({
+              teamId: t._id || t.id,
+              seedRank: idx + 1
+            }));
+            await S.updateTeamSeeds(trn.id, payload);
+            helpers.toast('Seed order saved!');
+          } catch (err) {
+            helpers.toast(err?.message || 'Failed to save seed order.', 'error');
+          } finally {
+            saveBtn.disabled = false;
+            saveBtn.textContent = 'Save Seed Order';
+          }
+        });
+      }
+    }
+
+    draw();
   }
 
   function renderBracketGenerator(container, helpers) {

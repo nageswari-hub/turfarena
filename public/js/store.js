@@ -898,6 +898,21 @@
     return state.tournament;
   }
 
+  function updateTeamSeeds(tournamentId, orderedTeams) {
+    const list = state.tournament.registeredTeams || [];
+    const seedMap = new Map(orderedTeams.map((e) => [String(e.teamId), e.seedRank]));
+    list.forEach((t) => {
+      const id = String(t._id || t.id);
+      if (seedMap.has(id)) t.seedRank = seedMap.get(id);
+    });
+    notify();
+    return syncApi(
+      `/api/tournaments/${encodeURIComponent(tournamentId)}/seeds`,
+      'PUT',
+      { teams: orderedTeams }
+    );
+  }
+
   function updateMatchScore(matchId, side, delta) {
     const m = state.tournament.matches.find((item) => item.id === matchId);
     if (!m || m.status === 'completed') return null;
@@ -1176,6 +1191,7 @@
     updateTurfPricing,
     updateRules,
     generateBracket,
+    updateTeamSeeds,
     updateMatchScore,
     setMatchStatus,
     addMatchEvent,
