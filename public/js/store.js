@@ -714,7 +714,7 @@
     syncApi('/api/owner/rules', 'PUT', newRules);
   }
 
-  function generateBracket({ name, sport, format, turfId, date, teams, shuffle }) {
+  function generateBracket({ name, sport, format, turfId, date, teams, shuffle, rulebook }) {
     const count = Number(format) === 4 ? 4 : 8;
     let pool = teams
       .map((t) => t.trim())
@@ -867,13 +867,19 @@
       );
     }
 
+    const defaultRulebook = String(sport || '').toLowerCase().includes('cricket')
+      ? { halfDuration: 20, maxSquadSize: 8, scoringType: 'runs' }
+      : { halfDuration: 45, maxSquadSize: 11, scoringType: 'goals' };
+    const resolvedRulebook = rulebook || defaultRulebook;
+
     state.tournament = {
       id: `TRN-${Math.floor(1000 + Math.random() * 9000)}`,
       name: name || 'TurfArena Open Cup',
-      sport: sport || '7v7 Football',
+      sport: sport || 'Football',
       format: count,
       turfId,
       date,
+      rulebook: resolvedRulebook,
       teams: pool,
       matches
     };
@@ -885,6 +891,7 @@
       format: count,
       turfId,
       date,
+      rulebook: resolvedRulebook,
       teams: pool,
       shuffle: false
     });
@@ -922,9 +929,17 @@
       type,
       detail: detail || 'Match Event'
     });
-    if (type === 'Goal' || type === 'Penalty Goal') {
-      if (team === m.teamA) m.scoreA += 1;
-      if (team === m.teamB) m.scoreB += 1;
+    const scoreDeltaByEvent = {
+      Goal: 1,
+      'Penalty Goal': 1,
+      '+1 Run': 1,
+      '+4 Runs': 4,
+      '+6 Runs': 6
+    };
+    const delta = scoreDeltaByEvent[type] || 0;
+    if (delta > 0) {
+      if (team === m.teamA) m.scoreA += delta;
+      if (team === m.teamB) m.scoreB += delta;
     }
     notify();
     syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/events`, 'POST', {

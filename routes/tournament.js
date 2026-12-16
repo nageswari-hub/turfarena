@@ -4,9 +4,60 @@ const { getHydratedState } = require('../utils/seed');
 
 const router = express.Router();
 
+const SPORT_RULEBOOK_PRESETS = {
+  football: { halfDuration: 45, maxSquadSize: 11, scoringType: 'goals' },
+  'box cricket': { halfDuration: 20, maxSquadSize: 8, scoringType: 'runs' }
+};
+
+function getDefaultRulebook(sport) {
+  const normalized = String(sport || '').toLowerCase();
+  if (normalized.includes('cricket')) {
+    return { ...SPORT_RULEBOOK_PRESETS['box cricket'] };
+  }
+  return { ...SPORT_RULEBOOK_PRESETS.football };
+}
+
+function resolveRulebook(sport, inputRulebook) {
+  const base = getDefaultRulebook(sport);
+  if (!inputRulebook || typeof inputRulebook !== 'object') {
+    return { rulebook: base };
+  }
+
+  const rulebook = { ...base };
+
+  if (inputRulebook.scoringType !== undefined) {
+    if (!['goals', 'runs'].includes(inputRulebook.scoringType)) {
+      return { error: 'Invalid scoringType. Must be "goals" or "runs".' };
+    }
+    rulebook.scoringType = inputRulebook.scoringType;
+  }
+
+  if (inputRulebook.halfDuration !== undefined) {
+    const duration = Number(inputRulebook.halfDuration);
+    if (!Number.isFinite(duration) || duration < 1 || duration > 180) {
+      return { error: 'Invalid halfDuration. Must be between 1 and 180 minutes.' };
+    }
+    rulebook.halfDuration = duration;
+  }
+
+  if (inputRulebook.maxSquadSize !== undefined) {
+    const squadSize = Number(inputRulebook.maxSquadSize);
+    if (!Number.isInteger(squadSize) || squadSize < 1 || squadSize > 30) {
+      return { error: 'Invalid maxSquadSize. Must be an integer between 1 and 30.' };
+    }
+    rulebook.maxSquadSize = squadSize;
+  }
+
+  return { rulebook };
+}
+
 router.post('/generate', async (req, res, next) => {
   try {
-    const { name, sport, format, turfId, date, teams, shuffle } = req.body;
+    const { name, sport, format, turfId, date, teams, shuffle, rulebook: inputRulebook } = req.body;
+    const { rulebook, error: rulebookError } = resolveRulebook(sport, inputRulebook);
+    if (rulebookError) {
+      return res.status(400).json({ error: rulebookError });
+    }
     const count = Number(format) === 4 ? 4 : 8;
     let pool = (Array.isArray(teams) ? teams : [])
       .map((t) => String(t).trim())
@@ -163,10 +214,11 @@ router.post('/generate', async (req, res, next) => {
     const tournament = await Tournament.create({
       id: `TRN-${Math.floor(1000 + Math.random() * 9000)}`,
       name: name || 'TurfArena Open Cup',
-      sport: sport || '7v7 Football',
+      sport: sport || 'Football',
       format: count,
       turfId,
       date,
+      rulebook,
       teams: pool,
       matches
     });
@@ -231,9 +283,17 @@ router.post('/matches/:id/events', async (req, res, next) => {
       type,
       detail: detail || 'Match Event'
     });
-    if (type === 'Goal' || type === 'Penalty Goal') {
-      if (team === match.teamA) match.scoreA += 1;
-      if (team === match.teamB) match.scoreB += 1;
+    const scoreDeltaByEvent = {
+      Goal: 1,
+      'Penalty Goal': 1,
+      '+1 Run': 1,
+      '+4 Runs': 4,
+      '+6 Runs': 6
+    };
+    const delta = scoreDeltaByEvent[type] || 0;
+    if (delta > 0) {
+      if (team === match.teamA) match.scoreA += delta;
+      if (team === match.teamB) match.scoreB += delta;
     }
     await tournament.save();
 
