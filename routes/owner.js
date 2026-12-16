@@ -1,0 +1,142 @@
+const express = require('express');
+const Turf = require('../models/Turf');
+const Booking = require('../models/Booking');
+const SlotOverride = require('../models/SlotOverride');
+const PlatformConfig = require('../models/PlatformConfig');
+const { getHydratedState, todayISO } = require('../utils/seed');
+
+const router = express.Router();
+
+async function applySlotOverride(turfId, date, hour, mode) {
+  const key = `${turfId}_${date}_${Number(hour)}`;
+  if (mode === 'clear') {
+    await SlotOverride.deleteOne({ key });
+    return { cleared: true, refundedCount: 0 };
+  }
+
+  const note =
+    mode === 'rain_affected' ? 'Heavy rain / waterlogged pitch' : 'Owner maintenance block';
+  await SlotOverride.findOneAndUpdate(
+    { key },
+    { key, turfId, date, hour: Number(hour), status: mode, note },
+    { upsert: true, new: true }
+  );
+
+  let refundedCount = 0;
+  const config = await PlatformConfig.findOne({ key: 'default' });
+
+  if (mode === 'rain_affected' && config.rules.rainAutoRefund) {
+    const affected = await Booking.find({
+      turfId,
+      date,
+      hour: Number(hour),
+      status: { $nin: ['cancelled', 'rain_refunded'] }
+    });
+
+    for (const b of affected) {
+      const paidAmount = b.teammates
+        .filter((t) => t.paid)
+        .reduce((acc, t) => acc + Number(t.amount), 0);
+
+      b.status = 'rain_refunded';
+      b.refundAmount = paidAmount;
+      b.refundNote =
+        config.rules.rainPolicy === 'wallet_100'
+          ? 'Rain Policy: 100% Instant Wallet Credit'
+          : 'Rain Policy: 100% Source Refund';
+      await b.save();
+      refundedCount += 1;
+
+      if (paidAmount > 0 && b.captainName === config.playerProfile.name) {
+        config.playerProfile.walletBalance += paidAmount;
+        config.playerProfile.walletHistory.unshift({
+          id: `TXN-${Math.floor(100 + Math.random() * 900)}`,
+          date: todayISO(0),
+          label: `Rain Auto-Refund (${b.id})`,
+          amount: paidAmount
+        });
+      }
+    }
+
+    if (refundedCount > 0) {
+      await config.save();
+    }
+  }
+
+  return { cleared: false, refundedCount };
+}
+
+router.put('/turfs/:id/pricing', async (req, res, next) => {
+  try {
+    const { offPeakRate, peakRate, peakStart, peakEnd } = req.body;
+    const turf = await Turf.findOneAndUpdate(
+      { id: req.params.id },
+      {
+        offPeakRate: Number(offPeakRate),
+        peakRate: Number(peakRate),
+        peakStart: Number(peakStart),
+        peakEnd: Number(peakEnd)
+      },
+      { new: true }
+    );
+    if (!turf) return res.status(404).json({ error: 'Turf not found' });
+
+    const state = await getHydratedState();
+    res.json({ turf: turf.toObject(), state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/rules', async (req, res, next) => {
+  try {
+    const { fullRefundHours, partialRefundHours, partialRefundPercent, rainPolicy, rainAutoRefund } =
+      req.body;
+    const config = await PlatformConfig.findOne({ key: 'default' });
+    config.rules = {
+      fullRefundHours: Number(fullRefundHours),
+      partialRefundHours: Number(partialRefundHours),
+      partialRefundPercent: Number(partialRefundPercent),
+      rainPolicy,
+      rainAutoRefund: Boolean(rainAutoRefund)
+    };
+    await config.save();
+
+    const state = await getHydratedState();
+    res.json({ rules: config.rules, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/slots/override', async (req, res, next) => {
+  try {
+    const { turfId, date, hour, mode } = req.body;
+    const result = await applySlotOverride(turfId, date, hour, mode);
+    const state = await getHydratedState();
+    res.json({ ...result, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/rain-window', async (req, res, next) => {
+  try {
+    const { turfId, date, startHour, endHour } = req.body;
+    let totalRefunded = 0;
+    const start = Number(startHour);
+    const end = Math.max(start, Number(endHour));
+
+    for (let h = start; h <= end; h++) {
+      const resSlot = await applySlotOverride(turfId, date, h, 'rain_affected');
+      totalRefunded += resSlot.refundedCount;
+    }
+
+    const state = await getHydratedState();
+    res.json({ refundedCount: totalRefunded, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;

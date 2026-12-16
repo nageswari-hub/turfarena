@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TurfArena — Smart Sports Turf &amp; Tournament Management Platform</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">TA</div>
+        <div>
+          <div class="brand-name">TurfArena</div>
+          <div class="brand-sub">Smart Turf &amp; Tournaments</div>
+        </div>
+      </div>
+
+      <div class="role-switcher-block">
+        <div class="section-caption">Active Role Dashboard</div>
+        <div class="role-pills" id="roleSwitcher">
+          <button class="role-pill active" data-role="player">
+            <span class="role-dot player"></span>
+            <span>
+              <strong>Player / Captain</strong>
+              <small>Book, Split-Pay &amp; Play</small>
+            </span>
+          </button>
+          <button class="role-pill" data-role="owner">
+            <span class="role-dot owner"></span>
+            <span>
+              <strong>Turf Owner</strong>
+              <small>Slots, Rules &amp; Analytics</small>
+            </span>
+          </button>
+          <button class="role-pill" data-role="admin">
+            <span class="role-dot admin"></span>
+            <span>
+              <strong>Tournament Admin</strong>
+              <small>Brackets &amp; Live Scores</small>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <nav class="nav-links" id="navLinks"></nav>
+
+      <div class="sidebar-footer">
+        <div id="dbModeBadge" class="badge badge-booked" style="justify-content:center; padding:6px 10px;">
+          Connecting...
+        </div>
+        <div class="wallet-pill" id="sidebarContextCard"></div>
+        <button class="btn btn-ghost btn-sm btn-full" id="resetDemoBtn" title="Restore initial sample data">
+          Reset Demo Data
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-area">
+      <header class="topbar">
+        <div>
+          <div class="topbar-kicker" id="topbarKicker">Player / Captain Portal</div>
+          <h1 class="topbar-title" id="topbarTitle">Hourly Turf Slot Grid</h1>
+        </div>
+        <div class="topbar-actions">
+          <div class="live-indicator" id="liveMatchPill">
+            <span class="pulse-dot"></span>
+            <span id="liveMatchPillText">1 Live Match</span>
+          </div>
+          <div class="user-badge" id="userBadge">
+            <div class="avatar">AK</div>
+            <div>
+              <div class="user-name">Arjun Kapoor</div>
+              <div class="user-role">Captain • Striker FC</div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div class="content-viewport" id="appContent"></div>
+    </main>
+  </div>
+
+  <!-- Modal / Drawer Root -->
+  <div class="modal-backdrop hidden" id="modalBackdrop">
+    <div class="modal-card" id="modalCard" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-stack" id="toastStack"></div>
+
+  <script src="js/store.js"></script>
+  <script src="js/player.js"></script>
+  <script src="js/owner.js"></script>
+  <script src="js/admin.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

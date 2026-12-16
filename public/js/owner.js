@@ -1,0 +1,431 @@
+(function (global) {
+  const S = global.TurfStore;
+
+  function getTabs(state) {
+    const rainCount = Object.values(state.slotOverrides).filter(
+      (o) => o.status === 'rain_affected'
+    ).length;
+    return [
+      { id: 'analytics', label: 'Venue Occupancy Analytics', badge: '' },
+      { id: 'inventory', label: 'Slot Grid & Peak Pricing', badge: '' },
+      { id: 'rules', label: 'Cancellation & Rain Rules', badge: rainCount ? `${rainCount} rain` : '' }
+    ];
+  }
+
+  function render(tab, container, helpers) {
+    if (tab === 'inventory') {
+      renderInventory(container, helpers);
+    } else if (tab === 'rules') {
+      renderRules(container, helpers);
+    } else {
+      renderAnalytics(container, helpers);
+    }
+  }
+
+  function renderAnalytics(container) {
+    const state = S.getState();
+    const stats = S.computeAnalytics();
+    const peakPct = stats.totalRevenue
+      ? Math.round((stats.peakRevenue / stats.totalRevenue) * 100)
+      : 0;
+
+    const turfBars = stats.byTurf
+      .map(
+        (t) => `
+        <div class="bar-row">
+          <div class="bar-meta">
+            <span><strong>${S.escapeHTML(t.name)}</strong></span>
+            <span>${t.occupancyPct}% occupied • <strong>${S.formatINR(t.revenue)}</strong></span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" style="width:${t.occupancyPct}%"></div>
+          </div>
+        </div>
+      `
+      )
+      .join('');
+
+    const timeBlocks = [
+      { label: '06–09h', hours: [6, 7, 8] },
+      { label: '09–12h', hours: [9, 10, 11] },
+      { label: '12–15h', hours: [12, 13, 14] },
+      { label: '15–18h', hours: [15, 16, 17] },
+      { label: '18–21h', hours: [18, 19, 20] },
+      { label: '21–24h', hours: [21, 22, 23] }
+    ];
+
+    const heatmapRows = state.turfs
+      .map((turf) => {
+        const cells = timeBlocks
+          .map((block) => {
+            const occupied = block.hours.filter((h) => {
+              const slot = S.getSlotState(turf.id, state.selectedDate, h);
+              return slot.status === 'booked' || slot.status === 'split_pending' || slot.status === 'tournament';
+            }).length;
+            const pct = Math.round((occupied / block.hours.length) * 100);
+            let bg = 'rgba(148, 163, 184, 0.12)';
+            let color = 'var(--text-muted)';
+            if (pct >= 67) {
+              bg = 'rgba(16, 185, 129, 0.35)';
+              color = '#a7f3d0';
+            } else if (pct >= 33) {
+              bg = 'rgba(245, 158, 11, 0.28)';
+              color = '#fde68a';
+            }
+            return `<div class="heat-cell" style="background:${bg}; color:${color};">${pct}%</div>`;
+          })
+          .join('');
+        return `
+          <div style="font-weight:600; font-size:12px;">${S.escapeHTML(turf.name.split('—')[0].trim())}</div>
+          ${cells}
+        `;
+      })
+      .join('');
+
+    const recentRows = state.bookings
+      .slice(0, 8)
+      .map((b) => {
+        const turf = S.getTurf(b.turfId);
+        let badge = '<span class="badge badge-offpeak">Confirmed</span>';
+        if (b.status === 'split_pending') {
+          badge = `<span class="badge badge-split">Split ${b.splitPaidShares}/${b.splitTotalShares}</span>`;
+        } else if (b.status === 'rain_refunded') {
+          badge = `<span class="badge badge-rain">Rain Refunded</span>`;
+        } else if (b.status === 'cancelled') {
+          badge = '<span class="badge badge-booked">Cancelled</span>';
+        }
+        return `
+          <tr>
+            <td><strong>${S.escapeHTML(b.id)}</strong><div class="text-sm muted">${S.escapeHTML(b.teamName)}</div></td>
+            <td>${S.escapeHTML(turf.name.split('—')[0].trim())} • ${S.escapeHTML(b.date)} (${S.formatHour(b.hour)})</td>
+            <td>${b.paymentMode === 'split' ? 'Split Link' : 'Full Pay'}</td>
+            <td><strong>${S.formatINR(b.amount)}</strong></td>
+            <td>${badge}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    container.innerHTML = `
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Active Booking Revenue</div>
+          <div class="kpi-value" style="color:var(--emerald);">${S.formatINR(stats.totalRevenue)}</div>
+          <div class="kpi-meta">${stats.activeCount} active bookings (${stats.splitBookingsCount} split-pay)</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Today's Venue Occupancy (${S.escapeHTML(state.selectedDate)})</div>
+          <div class="kpi-value" style="color:var(--amber);">${stats.occupancyPct}%</div>
+          <div class="kpi-meta">${stats.bookedTodayCount} of ${stats.totalSlotCapacityToday} hourly slots filled</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Peak vs Off-Peak Share</div>
+          <div class="kpi-value" style="color:var(--sky);">${peakPct}% <span class="text-sm muted">Peak</span></div>
+          <div class="kpi-meta">${S.formatINR(stats.peakRevenue)} peak / ${S.formatINR(stats.offPeakRevenue)} off-peak</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Refunds &amp; Rain Credits Issued</div>
+          <div class="kpi-value" style="color:var(--rose);">${S.formatINR(stats.refundsIssued)}</div>
+          <div class="kpi-meta">${stats.rainRefundCount} rain-protected booking(s)</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Pitch-Wise Occupancy &amp; Revenue</h2>
+              <p class="card-sub">Live utilization for ${S.escapeHTML(state.selectedDate)} including tournament reservations.</p>
+            </div>
+          </div>
+          ${turfBars}
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Hourly Occupancy Heatmap</h2>
+              <p class="card-sub">Utilization density across 3-hour blocks for ${S.escapeHTML(state.selectedDate)}.</p>
+            </div>
+          </div>
+          <div class="heatmap-grid">
+            <div></div>
+            ${timeBlocks.map((b) => `<div class="muted" style="text-align:center; font-weight:600;">${b.label}</div>`).join('')}
+            ${heatmapRows}
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Bookings &amp; Split-Payment Ledger</h2>
+            <p class="card-sub">Track full payments, pending team splits, and automated rain refunds.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Booking</th>
+                <th>Pitch &amp; Slot</th>
+                <th>Mode</th>
+                <th>Amount</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>${recentRows}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderInventory(container, helpers) {
+    const state = S.getState();
+    const turf = S.getTurf(state.selectedTurfId);
+    const hours = Array.from({ length: 18 }, (_, i) => i + 6);
+
+    const slotControls = hours
+      .map((hour) => {
+        const info = S.getSlotState(turf.id, state.selectedDate, hour);
+        let actionBtn = '';
+        if (info.status === 'maintenance' || info.status === 'rain_affected') {
+          actionBtn = `<button class="btn btn-ghost btn-sm" data-owner-slot="${hour}" data-mode="clear">Reopen Slot</button>`;
+        } else if (info.status !== 'tournament') {
+          actionBtn = `
+            <div style="display:flex; gap:4px; margin-top:4px;">
+              <button class="btn btn-ghost btn-sm" style="flex:1;" data-owner-slot="${hour}" data-mode="maintenance">Block</button>
+              <button class="btn btn-danger btn-sm" style="flex:1;" data-owner-slot="${hour}" data-mode="rain_affected">Rain</button>
+            </div>
+          `;
+        }
+
+        const badgeClass =
+          info.status === 'rain_affected' || info.status === 'maintenance'
+            ? 'badge-rain'
+            : info.status === 'tournament'
+            ? 'badge-tournament'
+            : info.status === 'booked'
+            ? 'badge-booked'
+            : info.status === 'split_pending'
+            ? 'badge-split'
+            : info.isPeak
+            ? 'badge-peak'
+            : 'badge-offpeak';
+
+        return `
+          <div class="slot-tile ${info.isPeak ? 'peak' : ''} ${info.status === 'rain_affected' ? 'rain' : ''}" style="cursor:default;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span class="slot-time">${S.formatHour(hour)}</span>
+              <span class="badge ${badgeClass}">${S.escapeHTML(info.label)}</span>
+            </div>
+            <div class="slot-price">${S.formatINR(info.price)}</div>
+            ${actionBtn}
+          </div>
+        `;
+      })
+      .join('');
+
+    container.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Peak &amp; Off-Peak Pricing Configuration</h2>
+            <p class="card-sub">Changes reflect immediately in the Player / Captain Slot Grid.</p>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label>Date</label>
+              <input class="input" type="date" id="ownerDateInput" value="${S.escapeHTML(state.selectedDate)}" />
+            </div>
+            <div class="field">
+              <label>Turf</label>
+              <select class="select" id="ownerTurfSelect">
+                ${state.turfs
+                  .map(
+                    (t) =>
+                      `<option value="${t.id}" ${t.id === turf.id ? 'selected' : ''}>${S.escapeHTML(t.name)}</option>`
+                  )
+                  .join('')}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <form id="pricingForm" class="field-row">
+          <div class="field">
+            <label>Off-Peak Rate (₹/hr)</label>
+            <input class="input" type="number" min="200" step="100" id="offPeakRateInput" value="${turf.offPeakRate}" />
+          </div>
+          <div class="field">
+            <label>Peak Rate (₹/hr)</label>
+            <input class="input" type="number" min="200" step="100" id="peakRateInput" value="${turf.peakRate}" />
+          </div>
+          <div class="field">
+            <label>Peak Start Hour (6–23)</label>
+            <input class="input" type="number" min="6" max="23" id="peakStartInput" value="${turf.peakStart}" />
+          </div>
+          <div class="field">
+            <label>Peak End Hour (6–23)</label>
+            <input class="input" type="number" min="6" max="23" id="peakEndInput" value="${turf.peakEnd}" />
+          </div>
+          <button type="submit" class="btn btn-amber">Save Pricing Rules</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Owner Slot Control Grid — ${S.escapeHTML(turf.name)}</h2>
+            <p class="card-sub">Block slots for maintenance or mark individual hours as Rain-Affected (auto-refunds booked teams).</p>
+          </div>
+        </div>
+        <div class="slot-grid">${slotControls}</div>
+      </div>
+    `;
+
+    container.querySelector('#ownerDateInput').addEventListener('change', (e) => {
+      S.setSelectedDate(e.target.value);
+    });
+    container.querySelector('#ownerTurfSelect').addEventListener('change', (e) => {
+      S.setSelectedTurf(e.target.value);
+    });
+
+    container.querySelector('#pricingForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      S.updateTurfPricing(turf.id, {
+        offPeakRate: container.querySelector('#offPeakRateInput').value,
+        peakRate: container.querySelector('#peakRateInput').value,
+        peakStart: container.querySelector('#peakStartInput').value,
+        peakEnd: container.querySelector('#peakEndInput').value
+      });
+      helpers.toast(`Updated peak/off-peak rates for ${turf.name}`);
+    });
+
+    container.querySelectorAll('[data-owner-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hour = Number(btn.dataset.ownerSlot);
+        const mode = btn.dataset.mode;
+        const res = S.toggleSlotOverride(turf.id, state.selectedDate, hour, mode);
+        if (res.cleared) {
+          helpers.toast(`Reopened ${S.formatHour(hour)} on ${turf.name}`);
+        } else if (mode === 'rain_affected') {
+          helpers.toast(
+            `Marked ${S.formatHour(hour)} Rain-Affected. Auto-refunded ${res.refundedCount} booking(s).`,
+            'warn'
+          );
+        } else {
+          helpers.toast(`Marked ${S.formatHour(hour)} under Maintenance.`);
+        }
+      });
+    });
+  }
+
+  function renderRules(container, helpers) {
+    const state = S.getState();
+
+    container.innerHTML = `
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Cancellation &amp; Rain-Refund Policy</h2>
+              <p class="card-sub">Rules enforced automatically on Player cancellations and weather triggers.</p>
+            </div>
+          </div>
+          <form id="rulesForm" style="display:flex; flex-direction:column; gap:12px;">
+            <div class="field">
+              <label>100% Refund Cutoff (hours before slot)</label>
+              <input class="input" type="number" min="1" max="72" id="fullHoursInput" value="${state.rules.fullRefundHours}" />
+            </div>
+            <div class="field">
+              <label>Partial Refund Cutoff (hours before slot)</label>
+              <input class="input" type="number" min="1" max="48" id="partialHoursInput" value="${state.rules.partialRefundHours}" />
+            </div>
+            <div class="field">
+              <label>Partial Refund Percentage (%)</label>
+              <input class="input" type="number" min="0" max="100" id="partialPctInput" value="${state.rules.partialRefundPercent}" />
+            </div>
+            <div class="field">
+              <label>Rain Disruption Compensation Mode</label>
+              <select class="select" id="rainPolicySelect">
+                <option value="wallet_100" ${state.rules.rainPolicy === 'wallet_100' ? 'selected' : ''}>100% Instant TurfArena Wallet Credit</option>
+                <option value="original_100" ${state.rules.rainPolicy === 'original_100' ? 'selected' : ''}>100% Original Payment Source Refund</option>
+              </select>
+            </div>
+            <label style="display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer;">
+              <input type="checkbox" id="rainAutoCheckbox" ${state.rules.rainAutoRefund ? 'checked' : ''} />
+              Auto-issue rain refunds immediately when slots are marked Rain-Affected
+            </label>
+            <button type="submit" class="btn btn-amber">Save Refund Rules</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">Declare Rain Disruption Window</h2>
+              <p class="card-sub">One-click weather trigger for waterlogged pitches. Blocks slots &amp; refunds booked captains.</p>
+            </div>
+          </div>
+          <form id="rainWindowForm" style="display:flex; flex-direction:column; gap:12px;">
+            <div class="field">
+              <label>Turf / Pitch</label>
+              <select class="select" id="rainTurfSelect">
+                ${state.turfs
+                  .map(
+                    (t) =>
+                      `<option value="${t.id}" ${t.id === state.selectedTurfId ? 'selected' : ''}>${S.escapeHTML(t.name)}</option>`
+                  )
+                  .join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label>Date</label>
+              <input class="input" type="date" id="rainDateInput" value="${S.escapeHTML(state.selectedDate)}" />
+            </div>
+            <div class="field-row">
+              <div class="field" style="flex:1;">
+                <label>From Hour</label>
+                <input class="input" type="number" min="6" max="23" id="rainStartInput" value="18" />
+              </div>
+              <div class="field" style="flex:1;">
+                <label>To Hour</label>
+                <input class="input" type="number" min="6" max="23" id="rainEndInput" value="20" />
+              </div>
+            </div>
+            <button type="submit" class="btn btn-danger">Trigger Rain Disruption &amp; Auto-Refund</button>
+          </form>
+        </div>
+      </div>
+    `;
+
+    container.querySelector('#rulesForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      S.updateRules({
+        fullRefundHours: container.querySelector('#fullHoursInput').value,
+        partialRefundHours: container.querySelector('#partialHoursInput').value,
+        partialRefundPercent: container.querySelector('#partialPctInput').value,
+        rainPolicy: container.querySelector('#rainPolicySelect').value,
+        rainAutoRefund: container.querySelector('#rainAutoCheckbox').checked
+      });
+      helpers.toast('Cancellation & rain-refund rules updated!');
+    });
+
+    container.querySelector('#rainWindowForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const turfId = container.querySelector('#rainTurfSelect').value;
+      const date = container.querySelector('#rainDateInput').value;
+      const start = Number(container.querySelector('#rainStartInput').value);
+      const end = Math.max(start, Number(container.querySelector('#rainEndInput').value));
+      const refunded = S.declareRainWindow(turfId, date, start, end);
+      helpers.toast(
+        `Rain disruption declared (${S.formatHour(start)} to ${S.formatHour(end)}). ${refunded} booking(s) refunded.`,
+        'danger'
+      );
+    });
+  }
+
+  global.OwnerDashboard = { getTabs, render };
+})(window);
