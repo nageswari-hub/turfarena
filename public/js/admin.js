@@ -186,6 +186,7 @@
                 <div class="field">
                   <label>Player / Detail</label>
                   <input class="input" id="evDetail" placeholder="e.g., Arjun Kapoor (Top corner)" />
+                  <div id="evDetailError" class="text-sm" style="display:none; color:var(--danger,#f87171);"></div>
                 </div>
                 <button type="submit" class="btn btn-primary" ${!isReady || isCompleted ? 'disabled' : ''}>Add Event to Scorecard</button>
               </form>
@@ -298,11 +299,29 @@
     if (evForm) {
       evForm.addEventListener('submit', (e) => {
         e.preventDefault();
+        const detailInput = container.querySelector('#evDetail');
+        const detailError = container.querySelector('#evDetailError');
+        const detail = detailInput ? detailInput.value.trim() : '';
+
+        if (!detail) {
+          if (detailError) {
+            detailError.textContent = 'Event description cannot be empty or spaces only.';
+            detailError.style.display = 'block';
+          }
+          if (detailInput) detailInput.focus();
+          helpers.toast('Please enter an event description.');
+          return;
+        }
+        if (detailError) {
+          detailError.style.display = 'none';
+          detailError.textContent = '';
+        }
+
         S.addMatchEvent(match.id, {
           minute: container.querySelector('#evMin').value,
           type: container.querySelector('#evType').value,
           team: container.querySelector('#evTeam').value,
-          detail: container.querySelector('#evDetail').value.trim() || 'Key play'
+          detail
         });
         helpers.toast('Match event added to live scorecard!');
       });
