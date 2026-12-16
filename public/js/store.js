@@ -511,10 +511,10 @@
     };
   }
 
-  async function createBookings(slots, { holdId, teamName, paymentMode, splitShares }) {
+  async function createBookings(slots, { holdId, teamName, teamId, paymentMode, splitShares }) {
     const response = await fetch('/api/bookings', {
       method: 'POST', headers: getAuthHeaders(),
-      body: JSON.stringify({ slots, holdId, teamName, paymentMode, splitShares })
+      body: JSON.stringify({ slots, holdId, teamName, teamId, paymentMode, splitShares })
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Booking failed.');

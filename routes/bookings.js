@@ -1,6 +1,7 @@
 const express = require('express');
 const Turf = require('../models/Turf');
 const Booking = require('../models/Booking');
+const Team = require('../models/Team');
 const { quoteSlots } = require('../utils/slotPricing');
 const PlatformConfig = require('../models/PlatformConfig');
 const { getHydratedState, todayISO } = require('../utils/seed');
@@ -75,6 +76,11 @@ router.post('/', selectedSlots, async (req, res, next) => {
   try {
     const { holdId, teamName, paymentMode = 'full', splitShares = 4 } = req.body;
     const { turfId, date, hours } = req.selection;
+    const { teamId } = req.body;
+    if (teamId !== undefined && (typeof teamId !== 'string' || !/^[a-f\d]{24}$/i.test(teamId))) {
+      return res.status(400).json({ error: 'Invalid team ID.' });
+    }
+    if (teamId && req.user.role !== 'captain') return res.status(403).json({ error: 'Captain access required.' });
     if (!['full', 'split'].includes(paymentMode)) return res.status(400).json({ error: 'Invalid payment mode.' });
     if (paymentMode === 'split' && (!Number.isInteger(splitShares) || splitShares < 2 || splitShares > 10)) {
       return res.status(400).json({ error: 'Choose 2 to 10 shares.' });
@@ -150,6 +156,17 @@ router.post('/', selectedSlots, async (req, res, next) => {
     let created;
     await Booking.init();
     await Booking.db.transaction(async session => {
+      if (teamId) {
+        // Serialize booking and deletion on the same team document.
+        const team = await Team.findOneAndUpdate(
+          { _id: teamId, captainId: user._id }, { $inc: { __v: 1 } }, { session, new: true }
+        );
+        if (!team) throw new Error('TEAM_UNAVAILABLE');
+        for (const doc of documents) {
+          doc.teamId = team._id;
+          doc.teamName = team.name;
+        }
+      }
       const consumed = await SlotHold.deleteMany({
         ...selection, expiresAt: { $gt: new Date() }
       }, { session });
@@ -162,6 +179,7 @@ router.post('/', selectedSlots, async (req, res, next) => {
     const state = await getHydratedState();
     res.status(201).json({ bookingRef, totalPayable: quote.totalPayable, created, state });
   } catch (err) {
+    if (err.message === 'TEAM_UNAVAILABLE') return res.status(404).json({ error: 'Team not found.' });
     if (err.code === 11000) return res.status(409).json({ error: 'Slot or payment already used. Check My Bookings.' });
     if (err.message === 'HOLD_EXPIRED') {
       return res.status(409).json({ error: 'Hold expired or unavailable. Reopen checkout.' });
