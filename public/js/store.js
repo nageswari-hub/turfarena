@@ -1078,6 +1078,21 @@
     );
   }
 
+  function fetchOfficials() {
+    return syncApi('/api/tournament/officials', 'GET');
+  }
+
+  function assignMatchOfficial(matchId, payload) {
+    return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/officials`, 'POST', payload);
+  }
+
+  function removeMatchOfficial(matchId, officialId) {
+    return syncApi(
+      `/api/tournament/matches/${encodeURIComponent(matchId)}/officials/${encodeURIComponent(officialId)}`,
+      'DELETE'
+    );
+  }
+
   function updateMatchScore(matchId, side, delta) {
     const m = state.tournament.matches.find((item) => item.id === matchId);
     if (!m || m.status === 'completed') return null;
@@ -1495,6 +1510,9 @@
     generateBracket,
     updateTeamSeeds,
     updateMatchScore,
+    fetchOfficials,
+    assignMatchOfficial,
+    removeMatchOfficial,
     setMatchStatus,
     addMatchEvent,
     finalizeMatch,

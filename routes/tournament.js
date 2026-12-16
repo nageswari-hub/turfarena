@@ -1,11 +1,7 @@
-Analyzed tournament.js:L1-80
-Analyzed tournament.js:L280-380
-
-Here is the resolved full code combining both `feat/16-team-bracket` (16-team support) and `main` (registered/seeded team filtering), plus the missing `mongoose` import and `findTournamentByIdOrCode` helper used by `PUT /:id/seeds`:
-
 ```js
 const express = require('express');
 const mongoose = require('mongoose');
+const User = require('../models/User');
 const Tournament = require('../models/Tournament');
 const { getHydratedState } = require('../utils/seed');
 
@@ -552,6 +548,98 @@ router.put('/:id/seeds', async (req, res, next) => {
       .sort((a, b) => (a.seedRank ?? Number.MAX_SAFE_INTEGER) - (b.seedRank ?? Number.MAX_SAFE_INTEGER));
     const state = await getHydratedState();
     res.json({ teams: seededTeams, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/officials', async (req, res, next) => {
+  try {
+    const users = await User.find({}, '_id id name email role').lean();
+    res.json({
+      officials: users.map((u) => ({
+        officialId: String(u._id || u.id),
+        name: u.name,
+        email: u.email,
+        role: u.role
+      }))
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/matches/:id/officials', async (req, res, next) => {
+  try {
+    const { officialId, role = 'Referee' } = req.body;
+    const allowedRoles = ['Referee', 'Assistant Referee', 'Umpire', 'Scorer'];
+    if (!officialId || !allowedRoles.includes(role)) {
+      return res.status(400).json({ error: 'Valid officialId and role are required.' });
+    }
+
+    const tournament = await Tournament.findOne({});
+    const match = tournament?.matches.find((m) => m.id === req.params.id);
+    if (!match) return res.status(404).json({ error: 'Match not found' });
+
+    let user = null;
+    if (mongoose.Types.ObjectId.isValid(officialId)) {
+      user = await User.findById(officialId).lean();
+    }
+    if (!user) {
+      user = await User.findOne({ $or: [{ id: officialId }, { email: officialId }] }).lean();
+    }
+    if (!user) {
+      return res.status(404).json({ error: 'Official user not found or ineligible.' });
+    }
+
+    const resolvedId = String(user._id || user.id);
+    if ((match.officials || []).some((o) => o.officialId === resolvedId)) {
+      return res.status(409).json({ error: `${user.name} is already assigned to this match.` });
+    }
+
+    const overlapping = (tournament.matches || []).find(
+      (m) =>
+        m.id !== match.id &&
+        m.date === match.date &&
+        Number(m.hour) === Number(match.hour) &&
+        (m.officials || []).some((o) => o.officialId === resolvedId)
+    );
+    if (overlapping) {
+      return res.status(409).json({
+        error: `${user.name} is already assigned to overlapping match ${overlapping.id} at ${overlapping.hour}:00.`
+      });
+    }
+
+    match.officials.push({
+      officialId: resolvedId,
+      name: user.name,
+      role,
+      status: 'assigned'
+    });
+    await tournament.save();
+
+    const state = await getHydratedState();
+    res.status(201).json({ match, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/matches/:id/officials/:officialId', async (req, res, next) => {
+  try {
+    const tournament = await Tournament.findOne({});
+    const match = tournament?.matches.find((m) => m.id === req.params.id);
+    if (!match) return res.status(404).json({ error: 'Match not found' });
+
+    const before = (match.officials || []).length;
+    match.officials = (match.officials || []).filter((o) => o.officialId !== req.params.officialId);
+    if (match.officials.length === before) {
+      return res.status(404).json({ error: 'Official assignment not found on this match.' });
+    }
+
+    await tournament.save();
+    const state = await getHydratedState();
+    res.json({ match, state });
   } catch (err) {
     next(err);
   }

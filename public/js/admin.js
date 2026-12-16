@@ -121,6 +121,42 @@
             }
           </div>
 
+          <div class="card" style="background:var(--bg-elevated); margin-bottom:16px; padding:12px;">
+            <div style="font-weight:700; margin-bottom:8px;">Officials Assignment</div>
+            <div class="field-row" style="align-items:flex-end; margin-bottom:10px;">
+              <div class="field" style="flex:2;">
+                <label>Official (Email or ID)</label>
+                <input class="input" id="officialIdInput" placeholder="referee@turfarena.local" />
+              </div>
+              <div class="field" style="flex:1;">
+                <label>Role</label>
+                <select class="select" id="officialRoleSelect">
+                  <option value="Referee">Referee</option>
+                  <option value="Assistant Referee">Assistant Referee</option>
+                  <option value="Umpire">Umpire</option>
+                  <option value="Scorer">Scorer</option>
+                </select>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="assignOfficialBtn">Assign Official</button>
+            </div>
+            ${
+              (match.officials || []).length
+                ? `<div style="display:flex; flex-direction:column; gap:6px;">
+                    ${match.officials
+                      .map(
+                        (o) => `
+                      <div class="text-sm" style="display:flex; justify-content:space-between; align-items:center; padding:6px 10px; background:var(--bg-card); border-radius:6px;">
+                        <span><strong>${S.escapeHTML(o.name)}</strong> • ${S.escapeHTML(o.role)} <span class="badge badge-offpeak">${S.escapeHTML(o.status)}</span></span>
+                        <button type="button" class="btn btn-ghost btn-sm" data-remove-official="${S.escapeHTML(o.officialId)}">Remove</button>
+                      </div>
+                    `
+                      )
+                      .join('')}
+                  </div>`
+                : '<div class="text-sm muted">No officials assigned to this match yet.</div>'
+            }
+          </div>
+
           <div class="grid-2">
             <div class="card" style="background:var(--bg-elevated);">
               <h3 class="card-title" style="margin-bottom:10px;">Log Match Event</h3>
@@ -194,6 +230,35 @@
     container.querySelector('#adminMatchSelect').addEventListener('change', (e) => {
       activeMatchId = e.target.value;
       helpers.rerender();
+    });
+
+    const assignOfficialBtn = container.querySelector('#assignOfficialBtn');
+    if (assignOfficialBtn) {
+      assignOfficialBtn.addEventListener('click', async () => {
+        const officialId = container.querySelector('#officialIdInput').value.trim();
+        const role = container.querySelector('#officialRoleSelect').value;
+        if (!officialId) {
+          helpers.toast('Enter an official email or ID.', 'error');
+          return;
+        }
+        try {
+          await S.assignMatchOfficial(match.id, { officialId, role });
+          helpers.toast('Official assigned to match!');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to assign official.', 'error');
+        }
+      });
+    }
+
+    container.querySelectorAll('[data-remove-official]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await S.removeMatchOfficial(match.id, btn.dataset.removeOfficial);
+          helpers.toast('Official removed from match.');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to remove official.', 'error');
+        }
+      });
     });
 
     container.querySelectorAll('[data-score]').forEach((btn) => {
