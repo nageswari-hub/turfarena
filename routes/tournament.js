@@ -1,6 +1,3 @@
-Here is the resolved full code for `routes/tournament.js`, keeping **both** `feat/match-slot-conflicts` (`checkTurfMatchConflict`, `POST /matches/check-conflict`, `PATCH /matches/:id/schedule`) and `main` (`computeGroupStandings`, `POST /generate-groups`, `GET /standings`, `POST /qualify-knockout`):
-
-```js
 const express = require('express');
 const Booking = require('../models/Booking');
 const mongoose = require('mongoose');
@@ -655,6 +652,67 @@ router.put('/:id/seeds', async (req, res, next) => {
   }
 });
 
+router.post('/bulk-slot-requests', async (req, res, next) => {
+  try {
+    const { turfId, slots, note } = req.body;
+    if (!turfId || !Array.isArray(slots) || slots.length === 0) {
+      return res.status(400).json({ error: 'turfId and a non-empty slots array are required.' });
+    }
+
+    const normalizedSlots = slots.map((s) => ({
+      date: String(s.date || '').trim(),
+      hour: Number(s.hour)
+    }));
+    for (const s of normalizedSlots) {
+      if (!s.date || !Number.isInteger(s.hour) || s.hour < 0 || s.hour > 23) {
+        return res.status(400).json({ error: 'Each slot must have a valid date and hour (0-23).' });
+      }
+    }
+
+    const tournament = await Tournament.findOne({});
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+
+    const duplicatePending = (tournament.bulkSlotRequests || []).some(
+      (r) =>
+        r.status === 'pending' &&
+        r.turfId === turfId &&
+        r.slots.some((rs) => normalizedSlots.some((ns) => ns.date === rs.date && ns.hour === rs.hour))
+    );
+    if (duplicatePending) {
+      return res.status(409).json({ error: 'A pending bulk approval request already exists for one or more of these slots.' });
+    }
+
+    for (const s of normalizedSlots) {
+      const existingBooking = await Booking.findOne({
+        turfId,
+        date: s.date,
+        hour: s.hour,
+        status: { $ne: 'cancelled' }
+      });
+      if (existingBooking) {
+        return res.status(409).json({
+          error: `Slot ${s.date} at ${s.hour}:00 conflicts with an existing booking.`
+        });
+      }
+    }
+
+    tournament.bulkSlotRequests.push({
+      turfId,
+      slots: normalizedSlots,
+      status: 'pending',
+      requestedBy: req.user?.email || 'admin',
+      note: String(note || '')
+    });
+    await tournament.save();
+
+    const created = tournament.bulkSlotRequests[tournament.bulkSlotRequests.length - 1];
+    const state = await getHydratedState();
+    res.status(201).json({ request: created, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
 async function checkTurfMatchConflict({ turfId, date, startHour, endHour, excludeMatchId }) {
   const start = Number(startHour);
   const end = endHour !== undefined ? Number(endHour) : start + 1;
@@ -1005,65 +1063,4 @@ router.post('/qualify-knockout', async (req, res, next) => {
   }
 });
 
-function calculateStandingsForTournament(tournament) {
-  const groups = tournament?.hybridConfig?.groups || [];
-  const groupMatches = (tournament?.matches || []).filter(
-    (m) => (m.stage === 'group' || m.groupName) && m.status === 'completed'
-  );
-
-  return groups.map((g) => {
-    const table = new Map();
-    for (const team of g.teams || []) {
-      table.set(team, { team, P: 0, W: 0, D: 0, L: 0, GF: 0, GA: 0, GD: 0, Pts: 0 });
-    }
-
-    for (const m of groupMatches) {
-      if (m.groupName !== g.name) continue;
-      const rowA = table.get(m.teamA);
-      const rowB = table.get(m.teamB);
-      if (!rowA || !rowB) continue;
-
-      rowA.P += 1;
-      rowB.P += 1;
-      rowA.GF += Number(m.scoreA || 0);
-      rowA.GA += Number(m.scoreB || 0);
-      rowB.GF += Number(m.scoreB || 0);
-      rowB.GA += Number(m.scoreA || 0);
-
-      if (m.scoreA > m.scoreB) {
-        rowA.W += 1;
-        rowA.Pts += 3;
-        rowB.L += 1;
-      } else if (m.scoreB > m.scoreA) {
-        rowB.W += 1;
-        rowB.Pts += 3;
-        rowA.L += 1;
-      } else {
-        rowA.D += 1;
-        rowB.D += 1;
-        rowA.Pts += 1;
-        rowB.Pts += 1;
-      }
-    }
-
-    const rows = Array.from(table.values()).map((r) => ({ ...r, GD: r.GF - r.GA }));
-    rows.sort((a, b) => b.Pts - a.Pts || b.GD - a.GD || b.GF - a.GF);
-    return { groupName: g.name, rows };
-  });
-}
-
-router.get('/:id/standings', async (req, res, next) => {
-  try {
-    const tournament = mongoose.Types.ObjectId.isValid(req.params.id)
-      ? (await Tournament.findById(req.params.id)) || (await Tournament.findOne({ id: req.params.id }))
-      : await Tournament.findOne({ id: req.params.id });
-    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
-    res.json({ standings: calculateStandingsForTournament(tournament) });
-  } catch (err) {
-    next(err);
-  }
-});
-
 module.exports = router;
-```
-        

@@ -1089,6 +1089,14 @@
     );
   }
 
+  function requestBulkSlots(payload) {
+    return syncApi('/api/tournament/bulk-slot-requests', 'POST', payload);
+  }
+
+  function decideBulkSlotRequest(requestId, status) {
+    return syncApi(`/api/owner/bulk-slot-requests/${encodeURIComponent(requestId)}`, 'PATCH', { status });
+  }
+
   function fetchGroupStandings(tournamentId) {
     return syncApi(`/api/tournaments/${encodeURIComponent(tournamentId)}/standings`, 'GET');
   }
@@ -1403,6 +1411,8 @@
     checkMatchConflict,
     updateMatchSchedule,
     updateMatchScore,
+    requestBulkSlots,
+    decideBulkSlotRequest,
     fetchGroupStandings,
     setMatchStatus,
     addMatchEvent,
