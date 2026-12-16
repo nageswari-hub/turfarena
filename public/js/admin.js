@@ -591,6 +591,16 @@
 
     container.innerHTML = `
       <div class="card">
+        ${
+          trn.champion
+            ? `<div class="card" style="background:linear-gradient(135deg, rgba(16,185,129,0.15), rgba(139,92,246,0.15)); border:1px solid var(--accent); margin-bottom:14px; text-align:center; padding:16px;">
+                <div class="badge badge-offpeak" style="margin-bottom:6px;">TOURNAMENT CHAMPION</div>
+                <h2 style="margin:4px 0;">🏆 ${S.escapeHTML(trn.champion)}</h2>
+                <div class="text-sm muted">${S.escapeHTML(trn.name)} • Completed</div>
+              </div>`
+            : ''
+        }
+
         <div class="card-header">
           <div>
             <h2 class="card-title">Tournament Bracket Generator</h2>
