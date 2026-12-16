@@ -1,4 +1,11 @@
+Analyzed tournament.js:L1-80
+Analyzed tournament.js:L280-380
+
+Here is the resolved full code combining both `feat/16-team-bracket` (16-team support) and `main` (registered/seeded team filtering), plus the missing `mongoose` import and `findTournamentByIdOrCode` helper used by `PUT /:id/seeds`:
+
+```js
 const express = require('express');
+const mongoose = require('mongoose');
 const Tournament = require('../models/Tournament');
 const { getHydratedState } = require('../utils/seed');
 
@@ -8,6 +15,14 @@ const SPORT_RULEBOOK_PRESETS = {
   football: { halfDuration: 45, maxSquadSize: 11, scoringType: 'goals' },
   'box cricket': { halfDuration: 20, maxSquadSize: 8, scoringType: 'runs' }
 };
+
+async function findTournamentByIdOrCode(id) {
+  if (mongoose.Types.ObjectId.isValid(id)) {
+    const byObjectId = await Tournament.findById(id);
+    if (byObjectId) return byObjectId;
+  }
+  return Tournament.findOne({ id });
+}
 
 function getDefaultRulebook(sport) {
   const normalized = String(sport || '').toLowerCase();
@@ -58,11 +73,39 @@ router.post('/generate', async (req, res, next) => {
     if (rulebookError) {
       return res.status(400).json({ error: rulebookError });
     }
+
     const count = Number(format) === 16 ? 16 : Number(format) === 4 ? 4 : 8;
+    const existingTournament = await Tournament.findOne({});
+    const existingRegistrations = existingTournament?.registeredTeams || [];
+    const blockedTeams = new Set(
+      existingRegistrations
+        .filter((t) => t.status !== 'approved')
+        .map((t) => t.teamName.trim().toLowerCase())
+    );
+
     let pool = (Array.isArray(teams) ? teams : [])
       .map((t) => String(t).trim())
-      .filter(Boolean)
-      .slice(0, count);
+      .filter((t) => t && !blockedTeams.has(t.toLowerCase()));
+
+    if (pool.length === 0 && existingRegistrations.length > 0) {
+      pool = existingRegistrations
+        .filter((t) => t.status === 'approved')
+        .sort((a, b) => (a.seedRank ?? Number.MAX_SAFE_INTEGER) - (b.seedRank ?? Number.MAX_SAFE_INTEGER))
+        .map((t) => t.teamName);
+    } else if (existingRegistrations.length > 0) {
+      const seedByName = new Map(
+        existingRegistrations
+          .filter((t) => t.status === 'approved' && t.seedRank != null)
+          .map((t) => [t.teamName.trim().toLowerCase(), t.seedRank])
+      );
+      pool.sort((a, b) => {
+        const sa = seedByName.get(a.toLowerCase()) ?? Number.MAX_SAFE_INTEGER;
+        const sb = seedByName.get(b.toLowerCase()) ?? Number.MAX_SAFE_INTEGER;
+        return sa - sb;
+      });
+    }
+
+    pool = pool.slice(0, count);
 
     while (pool.length < count) {
       pool.push(`Wildcard FC ${pool.length + 1}`);
@@ -81,7 +124,7 @@ router.post('/generate', async (req, res, next) => {
           roundLabel: 'Semifinals',
           matchNo: 1,
           teamA: pool[0],
-          teamB: pool[1],
+          teamB: pool[3],
           scoreA: 0,
           scoreB: 0,
           status: 'scheduled',
@@ -98,8 +141,8 @@ router.post('/generate', async (req, res, next) => {
           round: 1,
           roundLabel: 'Semifinals',
           matchNo: 2,
-          teamA: pool[2],
-          teamB: pool[3],
+          teamA: pool[1],
+          teamB: pool[2],
           scoreA: 0,
           scoreB: 0,
           status: 'scheduled',
@@ -131,7 +174,6 @@ router.post('/generate', async (req, res, next) => {
         }
       );
     } else if (count === 16) {
-      // Standard seeded 16-team placement: 8 Round of 16 -> 4 Quarterfinals -> 2 Semifinals -> 1 Final (15 matches)
       const r16Pairs = [
         [pool[0], pool[15]],
         [pool[7], pool[8]],
@@ -240,14 +282,20 @@ router.post('/generate', async (req, res, next) => {
       );
     } else {
       const qfHours = [15, 16, 17, 18];
+      const qfPairs = [
+        [pool[0], pool[7]],
+        [pool[3], pool[4]],
+        [pool[1], pool[6]],
+        [pool[2], pool[5]]
+      ];
       for (let i = 0; i < 4; i++) {
         matches.push({
           id: `M-QF${i + 1}`,
           round: 1,
           roundLabel: 'Quarterfinals',
           matchNo: i + 1,
-          teamA: pool[i * 2],
-          teamB: pool[i * 2 + 1],
+          teamA: qfPairs[i][0],
+          teamB: qfPairs[i][1],
           scoreA: 0,
           scoreB: 0,
           status: 'scheduled',
@@ -447,4 +495,67 @@ router.post('/matches/:id/finalize', async (req, res, next) => {
   }
 });
 
+router.put('/:id/seeds', async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { teams } = req.body;
+
+    if (!Array.isArray(teams) || teams.length === 0) {
+      return res.status(400).json({ error: 'teams must be a non-empty array.' });
+    }
+
+    const tournament = await findTournamentByIdOrCode(id);
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+
+    const seenTeamIds = new Set();
+    const seenSeeds = new Set();
+
+    for (const entry of teams) {
+      const { teamId, seedRank } = entry || {};
+      if (!teamId || !mongoose.Types.ObjectId.isValid(teamId)) {
+        return res.status(400).json({ error: `Invalid team ID: ${teamId}` });
+      }
+      if (!Number.isInteger(seedRank) || seedRank < 1) {
+        return res.status(400).json({ error: `Invalid seedRank for team ${teamId}. Must be a positive integer.` });
+      }
+      if (seenTeamIds.has(String(teamId))) {
+        return res.status(400).json({ error: `Duplicate teamId: ${teamId}` });
+      }
+      if (seenSeeds.has(seedRank)) {
+        return res.status(400).json({ error: `Duplicate seedRank: ${seedRank}` });
+      }
+
+      const team = tournament.registeredTeams.id(teamId);
+      if (!team) {
+        return res.status(404).json({ error: `Team ${teamId} does not belong to this tournament.` });
+      }
+      if (team.status !== 'approved') {
+        return res.status(400).json({ error: `Team "${team.teamName}" is ${team.status}. Only approved teams can be seeded.` });
+      }
+
+      seenTeamIds.add(String(teamId));
+      seenSeeds.add(seedRank);
+    }
+
+    const seedMap = new Map(teams.map((e) => [String(e.teamId), e.seedRank]));
+    for (const t of tournament.registeredTeams) {
+      if (seedMap.has(String(t._id))) {
+        t.seedRank = seedMap.get(String(t._id));
+      } else if (t.status === 'approved') {
+        t.seedRank = null;
+      }
+    }
+
+    await tournament.save();
+    const seededTeams = tournament.registeredTeams
+      .filter((t) => t.status === 'approved')
+      .sort((a, b) => (a.seedRank ?? Number.MAX_SAFE_INTEGER) - (b.seedRank ?? Number.MAX_SAFE_INTEGER));
+    const state = await getHydratedState();
+    res.json({ teams: seededTeams, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;
+```

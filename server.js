@@ -21,6 +21,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 app.use('/api', stateRoutes);
 app.use('/api/auth', authRoutes);
+app.use('/api/players', authMiddleware, require('./routes/players'));
 app.use('/api/bookings', authMiddleware, bookingRoutes);
 app.use('/api/owner', authMiddleware, requireRole('owner'), ownerRoutes);
 app.use('/api/tournament', authMiddleware, requireRole('admin'), tournamentRoutes);

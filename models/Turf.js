@@ -9,7 +9,8 @@ const turfSchema = new mongoose.Schema(
     offPeakRate: { type: Number, required: true },
     peakRate: { type: Number, required: true },
     peakStart: { type: Number, required: true },
-    peakEnd: { type: Number, required: true }
+    peakEnd: { type: Number, required: true },
+    archived: { type: Boolean, default: false }
   },
   { timestamps: true }
 );

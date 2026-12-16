@@ -105,16 +105,99 @@ router.put('/venue', async (req, res, next) => {
   }
 });
 
-router.put('/turfs/:id/pricing', async (req, res, next) => {
+router.post('/turfs', async (req, res, next) => {
   try {
-    const { offPeakRate, peakRate, peakStart, peakEnd } = req.body;
+    const { name, surface, size, offPeakRate, peakRate, peakStart, peakEnd } = req.body;
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ error: 'Turf name is required' });
+    }
+    const id = `turf-${Date.now().toString(36)}`;
+    const offPeak = Number(offPeakRate) || 1200;
+    const peak = Math.max(offPeak, Number(peakRate) || 1800);
+    const turf = await Turf.create({
+      id,
+      name: String(name).trim(),
+      surface: String(surface || 'FIFA Quality Turf').trim(),
+      size: String(size || '7v7 Football').trim(),
+      offPeakRate: offPeak,
+      peakRate: peak,
+      peakStart: Number(peakStart ?? 17),
+      peakEnd: Number(peakEnd ?? 22),
+      archived: false
+    });
+    const state = await getHydratedState();
+    res.status(201).json({ turf: turf.toObject(), state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/turfs/:id', async (req, res, next) => {
+  try {
+    const { name, surface, size } = req.body;
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ error: 'Turf name is required' });
+    }
+    const turf = await Turf.findOneAndUpdate(
+      { id: req.params.id, archived: { $ne: true } },
+      {
+        name: String(name).trim(),
+        surface: String(surface || '').trim(),
+        size: String(size || '').trim()
+      },
+      { new: true }
+    );
+    if (!turf) return res.status(404).json({ error: 'Turf not found' });
+    const state = await getHydratedState();
+    res.json({ turf: turf.toObject(), state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/turfs/:id', async (req, res, next) => {
+  try {
+    const activeCount = await Turf.countDocuments({ archived: { $ne: true } });
+    if (activeCount <= 1) {
+      return res.status(400).json({ error: 'At least one active pitch must remain' });
+    }
     const turf = await Turf.findOneAndUpdate(
       { id: req.params.id },
+      { archived: true },
+      { new: true }
+    );
+    if (!turf) return res.status(404).json({ error: 'Turf not found' });
+    const state = await getHydratedState();
+    res.json({ archivedId: req.params.id, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/turfs/:id/pricing', async (req, res, next) => {
+  try {
+    const offPeak = Number(req.body.offPeakRate);
+    const peak = Number(req.body.peakRate);
+    const start = Number(req.body.peakStart);
+    const end = Number(req.body.peakEnd);
+
+    if (!Number.isFinite(offPeak) || offPeak <= 0 || !Number.isFinite(peak) || peak <= 0) {
+      return res.status(400).json({ error: 'Off-peak and peak rates must be greater than 0' });
+    }
+    if (peak < offPeak) {
+      return res.status(400).json({ error: 'Peak rate must be greater than or equal to off-peak rate' });
+    }
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > 23 || start > end) {
+      return res.status(400).json({ error: 'Peak hours must be integers in 0–23 with start <= end' });
+    }
+
+    const turf = await Turf.findOneAndUpdate(
+      { id: req.params.id, archived: { $ne: true } },
       {
-        offPeakRate: Number(offPeakRate),
-        peakRate: Number(peakRate),
-        peakStart: Number(peakStart),
-        peakEnd: Number(peakEnd)
+        offPeakRate: offPeak,
+        peakRate: peak,
+        peakStart: start,
+        peakEnd: end
       },
       { new: true }
     );
