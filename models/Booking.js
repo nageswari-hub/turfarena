@@ -27,6 +27,7 @@ const bookingSchema = new mongoose.Schema(
     },
     splitTotalShares: { type: Number, default: 1 },
     splitPaidShares: { type: Number, default: 1 },
+    splitToken: { type: String, unique: true, sparse: true, index: true },
     splitLink: { type: String, default: '' },
     teammates: [teammateSchema],
     refundAmount: { type: Number, default: 0 },
