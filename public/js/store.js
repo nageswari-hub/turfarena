@@ -509,13 +509,13 @@
     };
   }
 
-  function createBookings(slots, { teamName, captainName, paymentMode, splitShares }) {
+  function createBookings(slots, { teamName, captainName, paymentMode, splitShares, quote }) {
     const created = [];
     const groupCode = Math.floor(1000 + Math.random() * 9000);
 
     slots.forEach((slot, idx) => {
       const turf = getTurf(slot.turfId);
-      const price = getSlotPrice(turf, slot.hour);
+      const price = quote?.items[idx].totalPayable ?? getSlotPrice(turf, slot.hour);
       const peak = isPeakHour(turf, slot.hour);
       const id = `BK-${groupCode}${slots.length > 1 ? `-${idx + 1}` : ''}`;
       const shares = paymentMode === 'split' ? Math.max(2, Number(splitShares || 4)) : 1;
@@ -784,6 +784,10 @@
     const peak = Number(updates.peakRate);
     const start = Number(updates.peakStart);
     const end = Number(updates.peakEnd);
+    const taxPercent = updates.taxPercent === '' ? null : Number(updates.taxPercent);
+    if (taxPercent != null && (!Number.isFinite(taxPercent) || taxPercent < 0 || taxPercent > 100)) {
+      throw new Error('Tax must be a percentage from 0 to 100.');
+    }
 
     if (!Number.isFinite(offPeak) || offPeak <= 0 || !Number.isFinite(peak) || peak <= 0) {
       throw new Error('Off-peak and peak rates must be greater than 0');
@@ -796,19 +800,16 @@
     }
 
     const turf = getTurf(turfId);
-    Object.assign(turf, {
+    const pricing = {
       offPeakRate: offPeak,
       peakRate: peak,
+      taxPercent,
       peakStart: start,
       peakEnd: end
-    });
+    };
+    Object.assign(turf, pricing);
     notify();
-    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}/pricing`, 'PUT', {
-      offPeakRate: offPeak,
-      peakRate: peak,
-      peakStart: start,
-      peakEnd: end
-    });
+    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}/pricing`, 'PUT', pricing);
   }
 
   function updateRules(newRules) {
@@ -831,7 +832,7 @@
       .slice(0, count);
 
     while (pool.length < count) {
-      pool.push(`Wildcard FC ${pool.length + 1}`);
+      pool.push('BYE');
     }
 
     if (shuffle) {
@@ -1032,6 +1033,22 @@
       );
     }
 
+    const matchById = new Map(matches.map((m) => [m.id, m]));
+    for (const m of matches) {
+      if (m.round === 1 && (m.teamA === 'BYE' || m.teamB === 'BYE')) {
+        const advancing = m.teamA === 'BYE' ? m.teamB : m.teamA;
+        if (advancing && advancing !== 'BYE') {
+          m.status = 'completed';
+          m.winner = advancing;
+          if (m.nextMatchId && matchById.has(m.nextMatchId)) {
+            const nextMatch = matchById.get(m.nextMatchId);
+            if (m.nextSlot === 'A') nextMatch.teamA = advancing;
+            if (m.nextSlot === 'B') nextMatch.teamB = advancing;
+          }
+        }
+      }
+    }
+
     const defaultRulebook = String(sport || '').toLowerCase().includes('cricket')
       ? { halfDuration: 20, maxSquadSize: 8, scoringType: 'runs' }
       : { halfDuration: 45, maxSquadSize: 11, scoringType: 'goals' };
@@ -1061,6 +1078,14 @@
       shuffle: false
     });
     return state.tournament;
+  }
+
+  function generateGroupStage(payload) {
+    return syncApi('/api/tournament/generate-groups', 'POST', payload);
+  }
+
+  function qualifyAndGenerateKnockout() {
+    return syncApi('/api/tournament/qualify-knockout', 'POST', {});
   }
 
   function updateTeamApproval(tournamentId, teamId, status, paidEntry) {
@@ -1400,6 +1425,8 @@
     getOperatingHours,
     updateRules,
     generateBracket,
+    generateGroupStage,
+    qualifyAndGenerateKnockout,
     updateTeamApproval,
     updateTeamSeeds,
     updateMatchScore,
