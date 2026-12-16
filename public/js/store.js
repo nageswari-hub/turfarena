@@ -1089,6 +1089,10 @@
     );
   }
 
+  function recordTieBreakerAttempt(matchId, payload) {
+    return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/tiebreaker`, 'POST', payload);
+  }
+
   function requestBulkSlots(payload) {
     return syncApi('/api/tournament/bulk-slot-requests', 'POST', payload);
   }
@@ -1411,6 +1415,7 @@
     checkMatchConflict,
     updateMatchSchedule,
     updateMatchScore,
+    recordTieBreakerAttempt,
     requestBulkSlots,
     decideBulkSlotRequest,
     fetchGroupStandings,

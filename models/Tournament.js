@@ -32,6 +32,25 @@ const matchSchema = new mongoose.Schema(
     nextSlot: { type: String, default: null },
     stage: { type: String, enum: ['group', 'knockout'], default: 'knockout' },
     groupName: { type: String, default: null },
+    tieBreaker: {
+      type: { type: String, enum: ['penalty_shootout', 'super_over', null], default: null },
+      scoreA: { type: Number, default: 0 },
+      scoreB: { type: Number, default: 0 },
+      wicketsA: { type: Number, default: 0 },
+      wicketsB: { type: Number, default: 0 },
+      suddenDeath: { type: Boolean, default: false },
+      winner: { type: String, default: '' },
+      attempts: [
+        {
+          _id: false,
+          round: { type: Number, required: true },
+          side: { type: String, enum: ['A', 'B'], required: true },
+          outcome: { type: String, required: true },
+          runs: { type: Number, default: 0 },
+          timestamp: { type: Date, default: Date.now }
+        }
+      ]
+    },
     events: [matchEventSchema]
   },
   { _id: false }

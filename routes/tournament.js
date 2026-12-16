@@ -1063,4 +1063,83 @@ router.post('/qualify-knockout', async (req, res, next) => {
   }
 });
 
+router.post('/matches/:id/tiebreaker', async (req, res, next) => {
+  try {
+    const { side, outcome, runs = 0, finalize = false } = req.body;
+    const tournament = await Tournament.findOne({});
+    const match = tournament?.matches.find((m) => m.id === req.params.id);
+    if (!match) return res.status(404).json({ error: 'Match not found' });
+    if (match.scoreA !== match.scoreB) {
+      return res.status(400).json({ error: 'Tie-breaker is only available when regular match scores are tied.' });
+    }
+    if (match.tieBreaker?.winner) {
+      return res.status(409).json({ error: 'Tie-breaker has already been finalized.' });
+    }
+
+    const tbType = tournament.rulebook?.scoringType === 'runs' ? 'super_over' : 'penalty_shootout';
+    match.tieBreaker = match.tieBreaker || { type: tbType, scoreA: 0, scoreB: 0, wicketsA: 0, wicketsB: 0, suddenDeath: false, winner: '', attempts: [] };
+    match.tieBreaker.type = tbType;
+
+    if (!finalize) {
+      if (!['A', 'B'].includes(side)) {
+        return res.status(400).json({ error: 'Valid side (A or B) is required.' });
+      }
+      const attemptsForSide = (match.tieBreaker.attempts || []).filter((a) => a.side === side).length;
+      const round = attemptsForSide + 1;
+
+      if (tbType === 'penalty_shootout') {
+        if (!['scored', 'missed'].includes(outcome)) {
+          return res.status(400).json({ error: 'Penalty outcome must be "scored" or "missed".' });
+        }
+        if (outcome === 'scored') {
+          if (side === 'A') match.tieBreaker.scoreA += 1;
+          else match.tieBreaker.scoreB += 1;
+        }
+        if (round > 5 && match.tieBreaker.scoreA === match.tieBreaker.scoreB) {
+          match.tieBreaker.suddenDeath = true;
+        }
+        match.tieBreaker.attempts.push({ round, side, outcome, runs: outcome === 'scored' ? 1 : 0, timestamp: new Date() });
+      } else {
+        if (!['run', 'wicket'].includes(outcome)) {
+          return res.status(400).json({ error: 'Super Over outcome must be "run" or "wicket".' });
+        }
+        const runVal = outcome === 'run' ? Number(runs) : 0;
+        if (outcome === 'run' && (!Number.isInteger(runVal) || runVal < 0 || runVal > 6)) {
+          return res.status(400).json({ error: 'Runs must be an integer between 0 and 6.' });
+        }
+        if (outcome === 'run') {
+          if (side === 'A') match.tieBreaker.scoreA += runVal;
+          else match.tieBreaker.scoreB += runVal;
+        } else {
+          if (side === 'A') match.tieBreaker.wicketsA += 1;
+          else match.tieBreaker.wicketsB += 1;
+        }
+        match.tieBreaker.attempts.push({ round, side, outcome, runs: runVal, timestamp: new Date() });
+      }
+    } else {
+      if (match.tieBreaker.scoreA === match.tieBreaker.scoreB) {
+        return res.status(400).json({ error: 'Tie-breaker scores are still level; cannot finalize.' });
+      }
+      const winner = match.tieBreaker.scoreA > match.tieBreaker.scoreB ? match.teamA : match.teamB;
+      match.tieBreaker.winner = winner;
+      match.winner = winner;
+      match.status = 'completed';
+
+      if (match.nextMatchId) {
+        const nextMatch = tournament.matches.find((m) => m.id === match.nextMatchId);
+        if (nextMatch) {
+          if (match.nextSlot === 'A') nextMatch.teamA = winner;
+          if (match.nextSlot === 'B') nextMatch.teamB = winner;
+        }
+      }
+    }
+
+    await tournament.save();
+    const state = await getHydratedState();
+    res.json({ match, tieBreaker: match.tieBreaker, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;
