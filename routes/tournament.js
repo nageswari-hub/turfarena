@@ -1005,6 +1005,65 @@ router.post('/qualify-knockout', async (req, res, next) => {
   }
 });
 
+function calculateStandingsForTournament(tournament) {
+  const groups = tournament?.hybridConfig?.groups || [];
+  const groupMatches = (tournament?.matches || []).filter(
+    (m) => (m.stage === 'group' || m.groupName) && m.status === 'completed'
+  );
+
+  return groups.map((g) => {
+    const table = new Map();
+    for (const team of g.teams || []) {
+      table.set(team, { team, P: 0, W: 0, D: 0, L: 0, GF: 0, GA: 0, GD: 0, Pts: 0 });
+    }
+
+    for (const m of groupMatches) {
+      if (m.groupName !== g.name) continue;
+      const rowA = table.get(m.teamA);
+      const rowB = table.get(m.teamB);
+      if (!rowA || !rowB) continue;
+
+      rowA.P += 1;
+      rowB.P += 1;
+      rowA.GF += Number(m.scoreA || 0);
+      rowA.GA += Number(m.scoreB || 0);
+      rowB.GF += Number(m.scoreB || 0);
+      rowB.GA += Number(m.scoreA || 0);
+
+      if (m.scoreA > m.scoreB) {
+        rowA.W += 1;
+        rowA.Pts += 3;
+        rowB.L += 1;
+      } else if (m.scoreB > m.scoreA) {
+        rowB.W += 1;
+        rowB.Pts += 3;
+        rowA.L += 1;
+      } else {
+        rowA.D += 1;
+        rowB.D += 1;
+        rowA.Pts += 1;
+        rowB.Pts += 1;
+      }
+    }
+
+    const rows = Array.from(table.values()).map((r) => ({ ...r, GD: r.GF - r.GA }));
+    rows.sort((a, b) => b.Pts - a.Pts || b.GD - a.GD || b.GF - a.GF);
+    return { groupName: g.name, rows };
+  });
+}
+
+router.get('/:id/standings', async (req, res, next) => {
+  try {
+    const tournament = mongoose.Types.ObjectId.isValid(req.params.id)
+      ? (await Tournament.findById(req.params.id)) || (await Tournament.findOne({ id: req.params.id }))
+      : await Tournament.findOne({ id: req.params.id });
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+    res.json({ standings: calculateStandingsForTournament(tournament) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;
 ```
         

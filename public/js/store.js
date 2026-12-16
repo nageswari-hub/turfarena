@@ -1125,6 +1125,10 @@
     );
   }
 
+  function fetchGroupStandings(tournamentId) {
+    return syncApi(`/api/tournaments/${encodeURIComponent(tournamentId)}/standings`, 'GET');
+  }
+
   function updateMatchScore(matchId, side, delta) {
     const m = state.tournament.matches.find((item) => item.id === matchId);
     if (!m || m.status === 'completed') return null;
@@ -1435,6 +1439,7 @@
     checkMatchConflict,
     updateMatchSchedule,
     updateMatchScore,
+    fetchGroupStandings,
     setMatchStatus,
     addMatchEvent,
     finalizeMatch,
