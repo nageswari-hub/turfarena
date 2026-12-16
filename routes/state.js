@@ -6,6 +6,7 @@ const { isDbConnected } = require('../config/db');
 const { getHydratedState, resetDemoData } = require('../utils/seed');
 
 const router = express.Router();
+router.use('/slots', require('./slotHolds'));
 
 router.get('/health', (req, res) => {
   res.json({

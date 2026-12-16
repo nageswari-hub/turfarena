@@ -511,11 +511,10 @@
     };
   }
 
-  async function createBookings(slots, { teamName, paymentMode, splitShares }) {
+  async function createBookings(slots, { holdId, teamName, teamId, paymentMode, splitShares }) {
     const response = await fetch('/api/bookings', {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ slots, teamName, paymentMode, splitShares })
+      method: 'POST', headers: getAuthHeaders(),
+      body: JSON.stringify({ slots, holdId, teamName, teamId, paymentMode, splitShares })
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Booking failed.');
@@ -749,10 +748,6 @@
     const peak = Number(updates.peakRate);
     const start = Number(updates.peakStart);
     const end = Number(updates.peakEnd);
-    const taxPercent = updates.taxPercent === '' ? null : Number(updates.taxPercent);
-    if (taxPercent != null && (!Number.isFinite(taxPercent) || taxPercent < 0 || taxPercent > 100)) {
-      throw new Error('Tax must be a percentage from 0 to 100.');
-    }
 
     if (!Number.isFinite(offPeak) || offPeak <= 0 || !Number.isFinite(peak) || peak <= 0) {
       throw new Error('Off-peak and peak rates must be greater than 0');
@@ -765,16 +760,19 @@
     }
 
     const turf = getTurf(turfId);
-    const pricing = {
+    Object.assign(turf, {
       offPeakRate: offPeak,
       peakRate: peak,
-      taxPercent,
       peakStart: start,
       peakEnd: end
-    };
-    Object.assign(turf, pricing);
+    });
     notify();
-    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}/pricing`, 'PUT', pricing);
+    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}/pricing`, 'PUT', {
+      offPeakRate: offPeak,
+      peakRate: peak,
+      peakStart: start,
+      peakEnd: end
+    });
   }
 
   function updateRules(newRules) {
@@ -1045,6 +1043,14 @@
     return state.tournament;
   }
 
+  function checkMatchConflict(payload) {
+    return syncApi('/api/tournament/matches/check-conflict', 'POST', payload);
+  }
+
+  function updateMatchSchedule(matchId, payload) {
+    return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/schedule`, 'PATCH', payload);
+  }
+
   function generateGroupStage(payload) {
     return syncApi('/api/tournament/generate-groups', 'POST', payload);
   }
@@ -1081,6 +1087,65 @@
       'PUT',
       { teams: orderedTeams }
     );
+  }
+
+  function fetchOfficials() {
+    return syncApi('/api/tournament/officials', 'GET');
+  }
+
+  function assignMatchOfficial(matchId, payload) {
+    return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/officials`, 'POST', payload);
+  }
+
+  function removeMatchOfficial(matchId, officialId) {
+    return syncApi(
+      `/api/tournament/matches/${encodeURIComponent(matchId)}/officials/${encodeURIComponent(officialId)}`,
+      'DELETE'
+    );
+  }
+
+  function transitionMatchLifecycle(matchId, nextState) {
+    return syncApi(
+      `/api/tournament/matches/${encodeURIComponent(matchId)}/lifecycle`,
+      'PATCH',
+      { nextState }
+    );
+  }
+
+  function undoMatchScore(matchId) {
+    return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/score/undo`, 'POST', {});
+  }
+
+  function correctMatchEvent(matchId, eventId, payload) {
+    return syncApi(
+      `/api/tournament/matches/${encodeURIComponent(matchId)}/events/${encodeURIComponent(eventId)}`,
+      'PATCH',
+      payload
+    );
+  }
+
+  function deleteMatchEvent(matchId, eventId, reason) {
+    return syncApi(
+      `/api/tournament/matches/${encodeURIComponent(matchId)}/events/${encodeURIComponent(eventId)}`,
+      'DELETE',
+      { reason }
+    );
+  }
+
+  function recordTieBreakerAttempt(matchId, payload) {
+    return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/tiebreaker`, 'POST', payload);
+  }
+
+  function requestBulkSlots(payload) {
+    return syncApi('/api/tournament/bulk-slot-requests', 'POST', payload);
+  }
+
+  function decideBulkSlotRequest(requestId, status) {
+    return syncApi(`/api/owner/bulk-slot-requests/${encodeURIComponent(requestId)}`, 'PATCH', { status });
+  }
+
+  function fetchGroupStandings(tournamentId) {
+    return syncApi(`/api/tournaments/${encodeURIComponent(tournamentId)}/standings`, 'GET');
   }
 
   function updateMatchScore(matchId, side, delta) {
@@ -1390,7 +1455,20 @@
     qualifyAndGenerateKnockout,
     updateTeamApproval,
     updateTeamSeeds,
+    checkMatchConflict,
+    updateMatchSchedule,
     updateMatchScore,
+    fetchOfficials,
+    assignMatchOfficial,
+    removeMatchOfficial,
+    transitionMatchLifecycle,
+    undoMatchScore,
+    correctMatchEvent,
+    deleteMatchEvent,
+    recordTieBreakerAttempt,
+    requestBulkSlots,
+    decideBulkSlotRequest,
+    fetchGroupStandings,
     setMatchStatus,
     addMatchEvent,
     finalizeMatch,
