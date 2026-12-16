@@ -13,14 +13,14 @@
     const liveCount = state.tournament.matches.filter((m) => m.status === 'live').length;
     return [
       { id: 'slots', label: 'Hourly Turf Slot Grid', badge: '' },
-      ...(state.auth?.user?.role === 'captain' ? [{ id: 'teams', label: 'My Team & Roster', badge: '' }] : []),
+      ...(['captain', 'player'].includes(state.auth?.user?.role) ? [{ id: 'teams', label: 'My Team & Roster', badge: '' }] : []),
       { id: 'bookings', label: 'My Bookings & Split-Pay', badge: myPending ? `${myPending} split` : '' },
       { id: 'tournaments', label: 'Brackets & Live Scores', badge: liveCount ? 'LIVE' : '', badgeType: liveCount ? 'live' : '' }
     ];
   }
 
   function render(tab, container, helpers) {
-    if (tab === 'teams' && S.getState().auth?.user?.role === 'captain') {
+    if (tab === 'teams' && S.getState().auth?.user) {
       renderTeams(container, helpers);
     } else if (tab === 'bookings') {
       renderBookings(container, helpers);
@@ -42,11 +42,12 @@
   }
 
   async function renderTeams(container, helpers) {
+    const captain = S.getState().auth.user.role === 'captain';
     container.innerHTML = '<div class="card" role="status">Loading teams…</div>';
     const panel = container.firstElementChild;
     let teams;
     try {
-      teams = await teamRequest();
+      teams = await teamRequest(captain ? '' : '/mine');
     } catch (err) {
       if (panel.isConnected) {
         panel.textContent = err.message;
@@ -63,30 +64,37 @@
     panel.innerHTML = `
       <div class="card-header">
         <div><h2 class="card-title">My Team &amp; Roster</h2>
-        <p class="card-sub">Ask players for the ID shown in their profile.</p></div>
-        <button class="btn btn-primary" id="newTeam">Create team</button>
+        <p class="card-sub">${captain ? 'Share a code or add players by ID.' : 'Ask your captain for an invitation code.'}</p></div>
+        <button class="btn btn-primary" id="newTeam">${captain ? 'Create team' : 'Join Team by Code'}</button>
       </div>
-      ${teams.length ? '' : '<p>Create a team to start adding players.</p>'}
+      ${teams.length ? '' : captain ? '<p>Create a team to start adding players.</p>' : '<p>You haven’t joined a team yet.</p>'}
       <div style="display:grid;gap:16px">
         ${teams.map(team => `
           <section class="card" data-team="${team._id}">
             <div class="card-header">
               <div><h3 class="card-title">${esc(team.name)}</h3>
               <p class="card-sub">${esc(team.sport)} · Squad size ${team.members.length}</p></div>
-              <div class="field-row">
+              ${captain ? `<div class="field-row">
                 <button class="btn btn-ghost btn-sm" data-edit>Edit team</button>
                 <button class="btn btn-danger btn-sm" data-delete>Delete team</button>
-              </div>
+              </div>` : ''}
             </div>
+            ${captain ? `<div class="kpi-card" style="margin-bottom:16px">
+              <div class="kpi-label">Invitation code</div>
+              <div class="field-row">
+                <code class="kpi-value" style="letter-spacing:3px">${esc(team.inviteCode)}</code>
+                <button class="btn btn-ghost btn-sm" data-copy>Copy Code</button>
+              </div>
+            </div>` : ''}
             ${team.members.map(member => `
               <div class="card-header">
                 <div>${esc(member.name)} <span class="muted text-sm">${esc(member.playingPosition || '')}</span></div>
-                <button class="btn btn-ghost btn-sm" data-remove="${member._id}">Remove</button>
+                ${captain ? `<button class="btn btn-ghost btn-sm" data-remove="${member._id}">Remove</button>` : ''}
               </div>`).join('') || '<p class="muted">No players yet.</p>'}
-            <form class="field-row">
+            ${captain ? `<form class="field-row">
               <label class="field">Player ID<input class="input" name="playerId" required maxlength="24" placeholder="24-character ID"></label>
               <button class="btn btn-primary" type="submit">Add player</button>
-            </form>
+            </form>` : ''}
           </section>`).join('')}
       </div>`;
 
@@ -120,10 +128,42 @@
           Object.fromEntries(new FormData(form)), team ? 'Team updated.' : 'Team created.');
       };
     }
+    if (!captain) {
+      panel.querySelector('#newTeam').onclick = () => {
+        helpers.openModal(`
+          <div class="modal-header">
+            <h3>Join Team by Code</h3>
+            <button class="btn btn-ghost btn-sm" id="closeModalBtn">Cancel</button>
+          </div>
+          <form id="joinTeamForm" style="display:grid;gap:14px">
+            <label class="field">Invitation code
+              <input class="input" name="inviteCode" required maxlength="6" pattern="[A-Za-z0-9]{6}"
+                autocomplete="off" placeholder="6 letters or digits" style="text-transform:uppercase;letter-spacing:2px">
+            </label>
+            <button class="btn btn-primary" type="submit">Join team</button>
+          </form>`);
+        const form = document.getElementById('joinTeamForm');
+        form.elements.inviteCode.focus();
+        form.onsubmit = event => {
+          event.preventDefault();
+          change(form.querySelector('button'), '/join', 'POST',
+            { inviteCode: form.elements.inviteCode.value.trim() }, 'You joined the team.');
+        };
+      };
+      return;
+    }
     panel.querySelector('#newTeam').onclick = () => edit();
     panel.querySelectorAll('[data-team]').forEach((card, index) => {
       const team = teams[index];
       const path = '/' + team._id;
+      card.querySelector('[data-copy]').onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(team.inviteCode);
+          helpers.toast('Invitation code copied.');
+        } catch {
+          helpers.toast('Could not copy. Select the invitation code and copy it manually.', 'danger');
+        }
+      };
       card.querySelector('[data-edit]').onclick = () => edit(team);
       card.querySelector('[data-delete]').onclick = event => {
         if (window.confirm('Delete ' + team.name + ' and its roster? This cannot be undone.')) {

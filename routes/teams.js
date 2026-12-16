@@ -2,6 +2,7 @@ const router = require('express').Router();
 const Team = require('../models/Team');
 const User = require('../models/User');
 const Booking = require('../models/Booking');
+const { requireRole } = require('../middleware/auth');
 
 const validId = id => typeof id === 'string' && /^[a-f\d]{24}$/i.test(id);
 const roster = { path: 'members', select: 'name playingPosition' };
@@ -13,7 +14,7 @@ function handle(action) {
       let team;
       if (req.params.id) {
         if (!validId(req.params.id)) fail(400, 'Invalid team ID.');
-        team = await Team.findOne({ _id: req.params.id, captainId: req.user._id });
+        team = await Team.findOne({ _id: req.params.id, captainId: req.user._id }).select('+inviteCode');
         if (!team) fail(404, 'Team not found.');
       }
       await action(req, res, team);
@@ -50,14 +51,44 @@ async function save(req, res, team = new Team({ captainId: req.user._id })) {
   }
   if ('members' in body) team.members = await playerIds(body.members);
   const status = team.isNew ? 201 : 200;
-  await team.save();
+  if (team.isNew) await team.saveWithInvite();
+  else await team.save();
   res.status(status).json(await team.populate(roster));
 }
 
-router.get('/', handle(async (req, res) => {
-  res.json(await Team.find({ captainId: req.user._id }).sort({ createdAt: 1 }).populate(roster));
+router.post('/join', requireRole('player'), handle(async (req, res) => {
+  const input = req.body?.inviteCode;
+  if (typeof input !== 'string' || !/^[a-z0-9]{6}$/i.test(input.trim())) {
+    fail(400, 'Enter a six-character invitation code.');
+  }
+  const inviteCode = input.trim().toUpperCase();
+  const team = await Team.findOneAndUpdate(
+    { inviteCode, members: { $ne: req.user._id } },
+    { $addToSet: { members: req.user._id }, $inc: { __v: 1 } },
+    { new: true }
+  ).select('name sport members').populate(roster);
+  if (!team) {
+    if (await Team.exists({ inviteCode })) fail(409, 'You are already on this team.');
+    fail(404, 'Invalid invitation code. Check with your captain.');
+  }
+  res.json(team);
 }));
-router.get('/:id', handle(async (req, res, team) => res.json(await team.populate(roster))));
+
+router.get('/mine', requireRole('player'), handle(async (req, res) => {
+  res.json(await Team.find({ members: req.user._id }).select('name sport members').populate(roster));
+}));
+
+router.use(requireRole('captain'));
+router.get('/', handle(async (req, res) => {
+  const teams = await Team.find({ captainId: req.user._id }).select('+inviteCode').sort({ createdAt: 1 });
+  const assigned = await Promise.all(teams.map(team => team.inviteCode ? team : team.saveWithInvite()));
+  res.set('Cache-Control', 'no-store').json(await Team.populate(assigned.filter(Boolean), roster));
+}));
+router.get('/:id', handle(async (req, res, team) => {
+  const current = team.inviteCode ? team : await team.saveWithInvite();
+  if (!current) fail(404, 'Team not found.');
+  res.set('Cache-Control', 'no-store').json(await current.populate(roster));
+}));
 router.post('/', handle(save));
 router.put('/:id', handle(save));
 
