@@ -8,7 +8,8 @@
     return [
       { id: 'analytics', label: 'Venue Occupancy Analytics', badge: '' },
       { id: 'inventory', label: 'Slot Grid & Peak Pricing', badge: '' },
-      { id: 'rules', label: 'Cancellation & Rain Rules', badge: rainCount ? `${rainCount} rain` : '' }
+      { id: 'rules', label: 'Cancellation & Rain Rules', badge: rainCount ? `${rainCount} rain` : '' },
+      { id: 'venue', label: 'Venue Profile', badge: '' }
     ];
   }
 
@@ -17,6 +18,8 @@
       renderInventory(container, helpers);
     } else if (tab === 'rules') {
       renderRules(container, helpers);
+    } else if (tab === 'venue') {
+      renderVenueProfile(container, helpers);
     } else {
       renderAnalytics(container, helpers);
     }
@@ -184,7 +187,7 @@
   function renderInventory(container, helpers) {
     const state = S.getState();
     const turf = S.getTurf(state.selectedTurfId);
-    const hours = Array.from({ length: 18 }, (_, i) => i + 6);
+    const hours = S.getOperatingHours();
 
     const slotControls = hours
       .map((hour) => {
@@ -250,28 +253,35 @@
                   .join('')}
               </select>
             </div>
+            <button type="button" class="btn btn-ghost" id="managePitchesBtn">Manage Pitches</button>
           </div>
         </div>
 
         <form id="pricingForm" class="field-row">
           <div class="field">
             <label>Off-Peak Rate (₹/hr)</label>
-            <input class="input" type="number" min="200" step="100" id="offPeakRateInput" value="${turf.offPeakRate}" />
+            <input class="input" type="number" id="offPeakRateInput" value="${turf.offPeakRate}" />
           </div>
           <div class="field">
             <label>Peak Rate (₹/hr)</label>
-            <input class="input" type="number" min="200" step="100" id="peakRateInput" value="${turf.peakRate}" />
+            <input class="input" type="number" id="peakRateInput" value="${turf.peakRate}" />
           </div>
           <div class="field">
-            <label>Peak Start Hour (6–23)</label>
-            <input class="input" type="number" min="6" max="23" id="peakStartInput" value="${turf.peakStart}" />
+            <label for="taxPercentInput">Tax (%)</label>
+            <input class="input" type="number" id="taxPercentInput" min="0" max="100" step="any" placeholder="Not configured" value="${turf.taxPercent ?? ''}" />
           </div>
           <div class="field">
-            <label>Peak End Hour (6–23)</label>
-            <input class="input" type="number" min="6" max="23" id="peakEndInput" value="${turf.peakEnd}" />
+            <label>Peak Start Hour (0–23)</label>
+            <input class="input" type="number" id="peakStartInput" value="${turf.peakStart}" />
+          </div>
+          <div class="field">
+            <label>Peak End Hour (0–23)</label>
+            <input class="input" type="number" id="peakEndInput" value="${turf.peakEnd}" />
           </div>
           <button type="submit" class="btn btn-amber">Save Pricing Rules</button>
         </form>
+        <div id="pricingError" class="text-sm" style="color:var(--rose); margin-top:8px; display:none;"></div>
+        <div id="pricingPreview" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:12px;"></div>
       </div>
 
       <div class="card">
@@ -291,16 +301,67 @@
     container.querySelector('#ownerTurfSelect').addEventListener('change', (e) => {
       S.setSelectedTurf(e.target.value);
     });
+    container.querySelector('#managePitchesBtn').addEventListener('click', () => {
+      openManagePitchesModal(helpers);
+    });
+
+    const renderPricingPreview = () => {
+      const off = Number(container.querySelector('#offPeakRateInput').value);
+      const pk = Number(container.querySelector('#peakRateInput').value);
+      const st = Number(container.querySelector('#peakStartInput').value);
+      const en = Number(container.querySelector('#peakEndInput').value);
+      const errEl = container.querySelector('#pricingError');
+      const prevEl = container.querySelector('#pricingPreview');
+
+      let errMsg = '';
+      if (!Number.isFinite(off) || off <= 0 || !Number.isFinite(pk) || pk <= 0) {
+        errMsg = 'Rates must be positive numbers (> 0).';
+      } else if (pk < off) {
+        errMsg = 'Peak rate must be >= off-peak rate.';
+      } else if (!Number.isInteger(st) || !Number.isInteger(en) || st < 0 || en > 23 || st > en) {
+        errMsg = 'Peak hours must be integers in 0–23 with start <= end.';
+      }
+
+      if (errMsg) {
+        errEl.textContent = errMsg;
+        errEl.style.display = 'block';
+        prevEl.innerHTML = '';
+        return false;
+      }
+
+      errEl.style.display = 'none';
+      prevEl.innerHTML = hours
+        .map((h) => {
+          const isPk = h >= st && h <= en;
+          return `<span class="badge ${isPk ? 'badge-peak' : 'badge-offpeak'}">${String(h).padStart(2, '0')}h: ${S.formatINR(isPk ? pk : off)}</span>`;
+        })
+        .join('');
+      return true;
+    };
+
+    ['#offPeakRateInput', '#peakRateInput', '#peakStartInput', '#peakEndInput'].forEach((sel) => {
+      container.querySelector(sel).addEventListener('input', renderPricingPreview);
+    });
+    renderPricingPreview();
 
     container.querySelector('#pricingForm').addEventListener('submit', (e) => {
       e.preventDefault();
-      S.updateTurfPricing(turf.id, {
-        offPeakRate: container.querySelector('#offPeakRateInput').value,
-        peakRate: container.querySelector('#peakRateInput').value,
-        peakStart: container.querySelector('#peakStartInput').value,
-        peakEnd: container.querySelector('#peakEndInput').value
-      });
-      helpers.toast(`Updated peak/off-peak rates for ${turf.name}`);
+      if (!renderPricingPreview()) {
+        helpers.toast('Fix pricing validation errors before saving.', 'danger');
+        return;
+      }
+      try {
+        S.updateTurfPricing(turf.id, {
+          offPeakRate: container.querySelector('#offPeakRateInput').value,
+          peakRate: container.querySelector('#peakRateInput').value,
+          taxPercent: container.querySelector('#taxPercentInput').value,
+          peakStart: container.querySelector('#peakStartInput').value,
+          peakEnd: container.querySelector('#peakEndInput').value
+        });
+        helpers.toast(`Updated peak/off-peak rates for ${turf.name}`);
+      } catch (err) {
+        helpers.toast(err.message, 'danger');
+      }
     });
 
     container.querySelectorAll('[data-owner-slot]').forEach((btn) => {
@@ -424,6 +485,216 @@
         `Rain disruption declared (${S.formatHour(start)} to ${S.formatHour(end)}). ${refunded} booking(s) refunded.`,
         'danger'
       );
+    });
+  }
+
+  function renderVenueProfile(container, helpers) {
+    const state = S.getState();
+    const v = state.venue || {};
+    const hourOpts = (sel) =>
+      Array.from({ length: 24 }, (_, h) => {
+        const lbl = `${String(h).padStart(2, '0')}:00`;
+        return `<option value="${h}" ${Number(sel) === h ? 'selected' : ''}>${lbl}</option>`;
+      }).join('');
+
+    container.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Venue Onboarding &amp; Profile Settings</h2>
+            <p class="card-sub">Edit complex details and operating hours (dynamically updates Player &amp; Owner slot grids).</p>
+          </div>
+        </div>
+        <form id="venueProfileForm" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="field-row">
+            <div class="field" style="flex:2;">
+              <label>Complex / Venue Name</label>
+              <input class="input" required id="vpComplexName" value="${S.escapeHTML(v.complexName || '')}" />
+            </div>
+            <div class="field" style="flex:1;">
+              <label>Owner Name</label>
+              <input class="input" id="vpOwnerName" value="${S.escapeHTML(v.ownerName || '')}" />
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field" style="flex:1;">
+              <label>Contact Phone</label>
+              <input class="input" id="vpPhone" value="${S.escapeHTML(v.contactPhone || '')}" />
+            </div>
+            <div class="field" style="flex:1;">
+              <label>Contact Email</label>
+              <input class="input" type="email" id="vpEmail" value="${S.escapeHTML(v.contactEmail || '')}" />
+            </div>
+            <div class="field" style="flex:1;">
+              <label>GSTIN</label>
+              <input class="input" id="vpGstin" value="${S.escapeHTML(v.gstin || '')}" />
+            </div>
+          </div>
+          <div class="field">
+            <label>Venue Address</label>
+            <input class="input" id="vpAddress" value="${S.escapeHTML(v.address || '')}" />
+          </div>
+          <div class="field-row">
+            <div class="field" style="flex:1;">
+              <label>Opening Hour</label>
+              <select class="select" id="vpOpenHour">${hourOpts(v.openHour ?? 6)}</select>
+            </div>
+            <div class="field" style="flex:1;">
+              <label>Closing Hour (Last Slot Start)</label>
+              <select class="select" id="vpCloseHour">${hourOpts(v.closeHour ?? 23)}</select>
+            </div>
+          </div>
+          <div>
+            <button type="submit" class="btn btn-amber">Save Venue Profile</button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    container.querySelector('#venueProfileForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      try {
+        S.updateVenueProfile({
+          complexName: container.querySelector('#vpComplexName').value,
+          ownerName: container.querySelector('#vpOwnerName').value,
+          contactPhone: container.querySelector('#vpPhone').value,
+          contactEmail: container.querySelector('#vpEmail').value,
+          address: container.querySelector('#vpAddress').value,
+          gstin: container.querySelector('#vpGstin').value,
+          openHour: Number(container.querySelector('#vpOpenHour').value),
+          closeHour: Number(container.querySelector('#vpCloseHour').value)
+        });
+        helpers.toast('Venue profile & operating hours updated!');
+      } catch (err) {
+        helpers.toast(err.message, 'danger');
+      }
+    });
+  }
+
+  function openManagePitchesModal(helpers) {
+    const state = S.getState();
+    const listHtml = state.turfs
+      .map(
+        (t) => `
+        <div class="event-item" style="flex-wrap:wrap; gap:8px;">
+          <div style="flex:1; min-width:180px;">
+            <strong>${S.escapeHTML(t.name)}</strong>
+            <div class="text-sm muted">${S.escapeHTML(t.surface)} • ${S.escapeHTML(t.size)}</div>
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button class="btn btn-ghost btn-sm" data-edit-turf="${t.id}">Edit</button>
+            <button class="btn btn-danger btn-sm" data-archive-turf="${t.id}" ${state.turfs.length <= 1 ? 'disabled' : ''}>Archive</button>
+          </div>
+        </div>
+      `
+      )
+      .join('');
+
+    helpers.openModal(`
+      <div class="modal-header">
+        <div>
+          <h3 style="margin:0;">Manage Turfs / Pitches</h3>
+          <div class="text-sm muted">Add, rename, or archive pitches (syncs across Player &amp; Admin dropdowns).</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="closeModalBtn">Close</button>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:14px;">
+        <div class="event-feed">${listHtml}</div>
+        <div class="divider" style="margin:4px 0;"></div>
+        <form id="newTurfForm" style="display:flex; flex-direction:column; gap:10px;">
+          <strong style="font-size:13px;">Add New Pitch</strong>
+          <div class="field-row">
+            <div class="field" style="flex:2;">
+              <label>Pitch Name</label>
+              <input class="input" required id="newTurfName" placeholder="e.g., Pitch D — Rooftop 6v6" />
+            </div>
+            <div class="field" style="flex:1;">
+              <label>Sport / Size</label>
+              <input class="input" id="newTurfSize" value="6v6 Football" />
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field" style="flex:2;">
+              <label>Surface</label>
+              <input class="input" id="newTurfSurface" value="FIFA Quality Turf" />
+            </div>
+            <div class="field" style="flex:1;">
+              <label>Off-Peak (₹)</label>
+              <input class="input" type="number" min="200" step="100" id="newTurfOffPeak" value="1200" />
+            </div>
+            <div class="field" style="flex:1;">
+              <label>Peak (₹)</label>
+              <input class="input" type="number" min="200" step="100" id="newTurfPeak" value="1800" />
+            </div>
+          </div>
+          <button type="submit" class="btn btn-amber">Add Pitch</button>
+        </form>
+      </div>
+    `);
+
+    document.querySelectorAll('[data-edit-turf]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const t = S.getTurf(btn.dataset.editTurf);
+        helpers.openModal(`
+          <div class="modal-header">
+            <h3 style="margin:0;">Edit ${S.escapeHTML(t.name)}</h3>
+            <button class="btn btn-ghost btn-sm" id="closeModalBtn">Close</button>
+          </div>
+          <form id="editTurfForm" style="display:flex; flex-direction:column; gap:10px;">
+            <div class="field"><label>Pitch Name</label><input class="input" required id="edTurfName" value="${S.escapeHTML(t.name)}" /></div>
+            <div class="field"><label>Surface</label><input class="input" id="edTurfSurface" value="${S.escapeHTML(t.surface)}" /></div>
+            <div class="field"><label>Sport / Size</label><input class="input" id="edTurfSize" value="${S.escapeHTML(t.size)}" /></div>
+            <div style="display:flex; gap:8px; justify-content:flex-end;">
+              <button type="button" class="btn btn-ghost" id="backPitchesBtn">Back</button>
+              <button type="submit" class="btn btn-amber">Save Pitch</button>
+            </div>
+          </form>
+        `);
+        document.getElementById('backPitchesBtn').addEventListener('click', () => openManagePitchesModal(helpers));
+        document.getElementById('editTurfForm').addEventListener('submit', (e) => {
+          e.preventDefault();
+          try {
+            S.updateTurf(t.id, {
+              name: document.getElementById('edTurfName').value,
+              surface: document.getElementById('edTurfSurface').value,
+              size: document.getElementById('edTurfSize').value
+            });
+            helpers.toast('Pitch updated!');
+            openManagePitchesModal(helpers);
+          } catch (err) {
+            helpers.toast(err.message, 'danger');
+          }
+        });
+      });
+    });
+
+    document.querySelectorAll('[data-archive-turf]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        try {
+          S.archiveTurf(btn.dataset.archiveTurf);
+          helpers.toast('Pitch archived.', 'warn');
+          openManagePitchesModal(helpers);
+        } catch (err) {
+          helpers.toast(err.message, 'danger');
+        }
+      });
+    });
+
+    document.getElementById('newTurfForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      try {
+        const created = S.createTurf({
+          name: document.getElementById('newTurfName').value,
+          size: document.getElementById('newTurfSize').value,
+          surface: document.getElementById('newTurfSurface').value,
+          offPeakRate: document.getElementById('newTurfOffPeak').value,
+          peakRate: document.getElementById('newTurfPeak').value
+        });
+        helpers.toast(`Added ${created.name}!`);
+        openManagePitchesModal(helpers);
+      } catch (err) {
+        helpers.toast(err.message, 'danger');
+      }
     });
   }
 
