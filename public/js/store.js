@@ -509,13 +509,13 @@
     };
   }
 
-  function createBookings(slots, { teamName, captainName, paymentMode, splitShares }) {
+  function createBookings(slots, { teamName, captainName, paymentMode, splitShares, quote }) {
     const created = [];
     const groupCode = Math.floor(1000 + Math.random() * 9000);
 
     slots.forEach((slot, idx) => {
       const turf = getTurf(slot.turfId);
-      const price = getSlotPrice(turf, slot.hour);
+      const price = quote?.items[idx].totalPayable ?? getSlotPrice(turf, slot.hour);
       const peak = isPeakHour(turf, slot.hour);
       const id = `BK-${groupCode}${slots.length > 1 ? `-${idx + 1}` : ''}`;
       const shares = paymentMode === 'split' ? Math.max(2, Number(splitShares || 4)) : 1;
@@ -784,6 +784,10 @@
     const peak = Number(updates.peakRate);
     const start = Number(updates.peakStart);
     const end = Number(updates.peakEnd);
+    const taxPercent = updates.taxPercent === '' ? null : Number(updates.taxPercent);
+    if (taxPercent != null && (!Number.isFinite(taxPercent) || taxPercent < 0 || taxPercent > 100)) {
+      throw new Error('Tax must be a percentage from 0 to 100.');
+    }
 
     if (!Number.isFinite(offPeak) || offPeak <= 0 || !Number.isFinite(peak) || peak <= 0) {
       throw new Error('Off-peak and peak rates must be greater than 0');
@@ -796,19 +800,16 @@
     }
 
     const turf = getTurf(turfId);
-    Object.assign(turf, {
+    const pricing = {
       offPeakRate: offPeak,
       peakRate: peak,
+      taxPercent,
       peakStart: start,
       peakEnd: end
-    });
+    };
+    Object.assign(turf, pricing);
     notify();
-    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}/pricing`, 'PUT', {
-      offPeakRate: offPeak,
-      peakRate: peak,
-      peakStart: start,
-      peakEnd: end
-    });
+    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}/pricing`, 'PUT', pricing);
   }
 
   function updateRules(newRules) {

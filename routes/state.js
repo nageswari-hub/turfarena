@@ -3,7 +3,7 @@ const Turf = require('../models/Turf');
 const Booking = require('../models/Booking');
 const SlotOverride = require('../models/SlotOverride');
 const Tournament = require('../models/Tournament');
-const { isPeakHour, getSlotPrice } = require('../utils/slotPricing');
+const { isPeakHour, getSlotPrice, quoteSlots } = require('../utils/slotPricing');
 const { isDbConnected } = require('../config/db');
 const { getHydratedState, resetDemoData } = require('../utils/seed');
 
@@ -56,6 +56,25 @@ router.get('/turfs/:id', async (req, res, next) => {
     const turf = await Turf.findOne({ id, archived: { $ne: true } }, '-_id -__v');
     if (!turf) return res.status(404).json({ error: 'Venue not found.' });
     res.json({ ...turf.toObject(), sport: turf.size });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/slots/quote', async (req, res, next) => {
+  const { turfId, hours } = req.query;
+  if (!validTurfId(turfId)) return res.status(400).json({ error: 'Invalid turf ID.' });
+  if (typeof hours !== 'string' || !/^(?:0?[6-9]|1\d|2[0-3])(?:,(?:0?[6-9]|1\d|2[0-3])){0,17}$/.test(hours)) {
+    return res.status(400).json({ error: 'Select comma-separated hours from 6 to 23.' });
+  }
+  const selected = hours.split(',').map(Number);
+  if (new Set(selected).size !== selected.length) {
+    return res.status(400).json({ error: 'Select each hour only once.' });
+  }
+  try {
+    const turf = await Turf.findOne({ id: turfId, archived: { $ne: true } }).lean();
+    if (!turf) return res.status(404).json({ error: 'Venue not found.' });
+    res.set('Cache-Control', 'no-store').json(quoteSlots(turf, selected));
   } catch (err) {
     next(err);
   }

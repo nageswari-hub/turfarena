@@ -1,7 +1,7 @@
 const express = require('express');
 const Turf = require('../models/Turf');
 const Booking = require('../models/Booking');
-const { isPeakHour, getSlotPrice } = require('../utils/slotPricing');
+const { quoteSlots } = require('../utils/slotPricing');
 const PlatformConfig = require('../models/PlatformConfig');
 const { getHydratedState, todayISO } = require('../utils/seed');
 
@@ -70,8 +70,7 @@ router.post('/', async (req, res, next) => {
         return res.status(409).json({ error: `Slot ${slot.date} ${slot.hour}:00 is already booked` });
       }
 
-      const price = getSlotPrice(turf, Number(slot.hour));
-      const peak = isPeakHour(turf, Number(slot.hour));
+      const { totalPayable: price, isPeak: peak } = quoteSlots(turf, [Number(slot.hour)]).items[0];
       const shares = paymentMode === 'split' ? Math.max(2, Number(splitShares || 4)) : 1;
       const perShare = Math.round(price / shares);
       const cap = captainName || defaultCaptain;
