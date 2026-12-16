@@ -1031,6 +1031,22 @@
     syncApi('/api/reset', 'POST', {});
   }
 
+  async function registerUser({ name, email, password, role, teamName }) {
+    const res = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, email, password, role, teamName })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const error = new Error(data.error || data.errors?.[0] || 'Registration failed');
+      error.status = res.status;
+      error.details = data.errors || data;
+      throw error;
+    }
+    return data;
+  }
+
   global.TurfStore = {
     init,
     isApiConnected: () => apiConnected,
@@ -1066,6 +1082,7 @@
     addMatchEvent,
     finalizeMatch,
     computeAnalytics,
-    resetDemo
+    resetDemo,
+    registerUser
   };
 })(window);

@@ -46,6 +46,7 @@
   const modalCard = document.getElementById('modalCard');
   const toastStack = document.getElementById('toastStack');
   const resetDemoBtn = document.getElementById('resetDemoBtn');
+  const registerBtn = document.getElementById('registerBtn');
 
   function toast(message, type = 'success') {
     const el = document.createElement('div');
@@ -55,6 +56,110 @@
     setTimeout(() => {
       el.remove();
     }, 3200);
+  }
+
+  function openRegistrationModal(helpers) {
+    const state = S.getState();
+    helpers.openModal(`
+      <div class="modal-header">
+        <div>
+          <h3 style="margin:0;">Register as Player / Captain</h3>
+          <div class="text-sm muted">Create your TurfArena account</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="closeModalBtn">Close</button>
+      </div>
+      <form id="registerForm" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="field">
+          <label for="regName">Full Name</label>
+          <input class="input" type="text" id="regName" name="name" required autocomplete="name" placeholder="Enter your full name" />
+        </div>
+        <div class="field">
+          <label for="regEmail">Email Address</label>
+          <input class="input" type="email" id="regEmail" name="email" required autocomplete="email" placeholder="you@example.com" />
+        </div>
+        <div class="field">
+          <label for="regPassword">Password</label>
+          <input class="input" type="password" id="regPassword" name="password" required autocomplete="new-password" minlength="6" placeholder="Min 6 characters" />
+        </div>
+        <div class="field">
+          <label for="regRole">Register As</label>
+          <select class="select" id="regRole" name="role" required>
+            <option value="player">Player</option>
+            <option value="captain">Captain</option>
+          </select>
+        </div>
+        <div class="field" id="regTeamWrap" style="display:none;">
+          <label for="regTeamName">Team Name</label>
+          <input class="input" type="text" id="regTeamName" name="teamName" autocomplete="off" placeholder="Enter your team name" />
+        </div>
+        <div class="field">
+          <button class="btn btn-primary btn-full" type="submit" id="regSubmitBtn">
+            <span id="regBtnText">Create Account</span>
+            <span id="regBtnLoading" class="hidden" style="display:inline-flex;align-items:center;gap:6px;">
+              <span class="spinner" style="width:14px;height:14px;border:2px solid #032219;border-right-color:transparent;border-radius:50%;animation:spin 0.8s linear infinite;"></span>
+              Creating...
+            </span>
+          </button>
+        </div>
+        <p class="text-sm muted" style="text-align:center;margin:0;">By registering, you agree to our Terms of Service.</p>
+      </form>
+      <style>
+        @keyframes spin { to { transform: rotate(360deg); } }
+      </style>
+    `);
+
+    const roleSelect = document.getElementById('regRole');
+    const teamWrap = document.getElementById('regTeamWrap');
+    roleSelect.addEventListener('change', () => {
+      teamWrap.style.display = roleSelect.value === 'captain' ? 'flex' : 'none';
+    });
+
+    const form = document.getElementById('registerForm');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const submitBtn = document.getElementById('regSubmitBtn');
+      const btnText = document.getElementById('regBtnText');
+      const btnLoading = document.getElementById('regBtnLoading');
+
+      const formData = new FormData(form);
+      const payload = {
+        name: formData.get('name').trim(),
+        email: formData.get('email').trim().toLowerCase(),
+        password: formData.get('password'),
+        role: formData.get('role'),
+        teamName: formData.get('teamName')?.trim() || ''
+      };
+
+      // Client-side validation
+      const errors = [];
+      if (!payload.name) errors.push('Name is required');
+      if (!payload.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)) errors.push('Valid email is required');
+      if (payload.password.length < 6) errors.push('Password must be at least 6 characters');
+      if (!['player', 'captain'].includes(payload.role)) errors.push('Invalid role');
+      if (payload.role === 'captain' && !payload.teamName) errors.push('Team name is required for captain');
+
+      if (errors.length > 0) {
+        helpers.toast(errors[0], 'danger');
+        return;
+      }
+
+      submitBtn.disabled = true;
+      btnText.classList.add('hidden');
+      btnLoading.classList.remove('hidden');
+
+      try {
+        const result = await S.registerUser(payload);
+        helpers.closeModal();
+        helpers.toast(`Welcome ${result.user.name}! Registered as ${result.user.role}.`);
+      } catch (err) {
+        const msg = err.details?.errors ? err.details.errors[0] : (err.message || 'Registration failed');
+        helpers.toast(msg, 'danger');
+      } finally {
+        submitBtn.disabled = false;
+        btnText.classList.remove('hidden');
+        btnLoading.classList.add('hidden');
+      }
+    });
   }
 
   function openModal(html) {
@@ -184,6 +289,13 @@
     S.resetDemo();
     toast('Demo data restored to initial state.');
   });
+
+  registerBtn.addEventListener('click', () => openRegistrationModal({
+    openModal,
+    closeModal,
+    toast,
+    rerender: renderAll
+  }));
 
   S.subscribe(renderAll);
   renderAll();
