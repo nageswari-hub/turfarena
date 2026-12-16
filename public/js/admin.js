@@ -203,12 +203,20 @@
                     ? [...match.events]
                         .reverse()
                         .map(
-                          (ev) => `
+                          (ev) => {
+                            const rawTs = ev.createdAt || ev.timestamp;
+                            const parsedTs = rawTs ? new Date(rawTs) : null;
+                            const formattedTs =
+                              parsedTs && !Number.isNaN(parsedTs.getTime())
+                                ? parsedTs.toLocaleString()
+                                : '';
+                            return `
                       <div class="event-item">
-                        <span><strong>${ev.minute}'</strong> ${S.escapeHTML(ev.type)} — ${S.escapeHTML(ev.detail)}</span>
+                        <span><strong>${ev.minute}'</strong> ${S.escapeHTML(ev.type)} — ${S.escapeHTML(ev.detail)}${formattedTs ? ` <span class="text-sm muted">(${S.escapeHTML(formattedTs)})</span>` : ''}</span>
                         <span class="badge badge-tournament">${S.escapeHTML(ev.team)}</span>
                       </div>
-                    `
+                    `;
+                          }
                         )
                         .join('')
                     : '<div class="text-sm muted">No events logged for this match yet.</div>'
@@ -344,7 +352,8 @@
           minute: container.querySelector('#evMin').value,
           type: container.querySelector('#evType').value,
           team: container.querySelector('#evTeam').value,
-          detail
+          detail,
+          createdAt: new Date().toISOString()
         });
         helpers.toast('Match event added to live scorecard!');
       });
