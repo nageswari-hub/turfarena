@@ -27,6 +27,13 @@ const matchSchema = new mongoose.Schema(
     hour: { type: Number, required: true },
     nextMatchId: { type: String, default: null },
     nextSlot: { type: String, default: null },
+    clock: {
+      firstHalfStartedAt: { type: Date, default: null },
+      halfTimePausedAt: { type: Date, default: null },
+      secondHalfStartedAt: { type: Date, default: null },
+      completedAt: { type: Date, default: null },
+      accumulatedSeconds: { type: Number, default: 0 }
+    },
     events: [matchEventSchema]
   },
   { _id: false }
