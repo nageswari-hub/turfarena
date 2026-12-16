@@ -891,6 +891,21 @@
     return state.tournament;
   }
 
+  function updateTeamApproval(tournamentId, teamId, status, paidEntry) {
+    const list = state.tournament.registeredTeams || [];
+    const team = list.find((t) => t._id === teamId || t.id === teamId);
+    if (team) {
+      if (status !== undefined) team.status = status;
+      if (paidEntry !== undefined) team.paidEntry = Boolean(paidEntry);
+      notify();
+    }
+    return syncApi(
+      `/api/tournaments/${encodeURIComponent(tournamentId)}/teams/${encodeURIComponent(teamId)}`,
+      'PATCH',
+      { status, paidEntry }
+    );
+  }
+
   function updateMatchScore(matchId, side, delta) {
     const m = state.tournament.matches.find((item) => item.id === matchId);
     if (!m || m.status === 'completed') return null;
@@ -1161,6 +1176,7 @@
     updateTurfPricing,
     updateRules,
     generateBracket,
+    updateTeamApproval,
     updateMatchScore,
     setMatchStatus,
     addMatchEvent,

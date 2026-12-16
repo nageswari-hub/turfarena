@@ -32,6 +32,20 @@ const matchSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const registeredTeamSchema = new mongoose.Schema(
+  {
+    teamName: { type: String, required: true, trim: true },
+    captain: { type: String, required: true, trim: true },
+    paidEntry: { type: Boolean, default: false },
+    status: {
+      type: String,
+      enum: ['pending', 'approved', 'rejected'],
+      default: 'pending'
+    }
+  },
+  { timestamps: true }
+);
+
 const tournamentSchema = new mongoose.Schema(
   {
     id: { type: String, required: true, unique: true },
@@ -41,6 +55,7 @@ const tournamentSchema = new mongoose.Schema(
     turfId: { type: String, required: true },
     date: { type: String, required: true },
     teams: [{ type: String }],
+    registeredTeams: [registeredTeamSchema],
     matches: [matchSchema]
   },
   { timestamps: true }

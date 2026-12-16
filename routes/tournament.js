@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const Tournament = require('../models/Tournament');
 const { getHydratedState } = require('../utils/seed');
 
@@ -8,9 +9,17 @@ router.post('/generate', async (req, res, next) => {
   try {
     const { name, sport, format, turfId, date, teams, shuffle } = req.body;
     const count = Number(format) === 4 ? 4 : 8;
+    const existingTournament = await Tournament.findOne({});
+    const existingRegistrations = existingTournament?.registeredTeams || [];
+    const blockedTeams = new Set(
+      existingRegistrations
+        .filter((t) => t.status !== 'approved')
+        .map((t) => t.teamName.trim().toLowerCase())
+    );
+
     let pool = (Array.isArray(teams) ? teams : [])
       .map((t) => String(t).trim())
-      .filter(Boolean)
+      .filter((t) => t && !blockedTeams.has(t.toLowerCase()))
       .slice(0, count);
 
     while (pool.length < count) {
@@ -274,6 +283,94 @@ router.post('/matches/:id/finalize', async (req, res, next) => {
     await tournament.save();
     const state = await getHydratedState();
     res.json({ tie: false, match, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+async function findTournamentByIdOrCode(id) {
+  if (mongoose.Types.ObjectId.isValid(id)) {
+    const byObjId = await Tournament.findById(id);
+    if (byObjId) return byObjId;
+  }
+  return Tournament.findOne({ id });
+}
+
+router.get('/:id/teams', async (req, res, next) => {
+  try {
+    const tournament = await findTournamentByIdOrCode(req.params.id);
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+    res.json({ teams: tournament.registeredTeams || [] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/teams', async (req, res, next) => {
+  try {
+    const { teamName, captain, paidEntry } = req.body;
+    if (!teamName || !String(teamName).trim() || !captain || !String(captain).trim()) {
+      return res.status(400).json({ error: 'teamName and captain are required.' });
+    }
+
+    const tournament = await findTournamentByIdOrCode(req.params.id);
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+
+    const normalizedName = String(teamName).trim().toLowerCase();
+    const duplicate = (tournament.registeredTeams || []).some(
+      (t) => t.teamName.trim().toLowerCase() === normalizedName
+    );
+    if (duplicate) {
+      return res.status(409).json({ error: 'Team is already registered for this tournament.' });
+    }
+
+    tournament.registeredTeams.push({
+      teamName: String(teamName).trim(),
+      captain: String(captain).trim(),
+      paidEntry: Boolean(paidEntry),
+      status: 'pending'
+    });
+    await tournament.save();
+
+    const createdTeam = tournament.registeredTeams[tournament.registeredTeams.length - 1];
+    const state = await getHydratedState();
+    res.status(201).json({ team: createdTeam, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/:id/teams/:teamId', async (req, res, next) => {
+  try {
+    const { id, teamId } = req.params;
+    const { status, paidEntry } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(teamId)) {
+      return res.status(400).json({ error: 'Invalid team ID.' });
+    }
+
+    if (status !== undefined && !['pending', 'approved', 'rejected'].includes(status)) {
+      return res.status(400).json({ error: 'Invalid status. Must be pending, approved, or rejected.' });
+    }
+
+    const tournament = await findTournamentByIdOrCode(id);
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+
+    const team = tournament.registeredTeams.id(teamId);
+    if (!team) return res.status(404).json({ error: 'Registered team not found' });
+
+    const statusUnchanged = status === undefined || team.status === status;
+    const paidUnchanged = paidEntry === undefined || team.paidEntry === Boolean(paidEntry);
+    if (statusUnchanged && paidUnchanged) {
+      return res.status(409).json({ error: `Team is already ${team.status} with no changes.` });
+    }
+
+    if (status !== undefined) team.status = status;
+    if (paidEntry !== undefined) team.paidEntry = Boolean(paidEntry);
+
+    await tournament.save();
+    const state = await getHydratedState();
+    res.json({ team, state });
   } catch (err) {
     next(err);
   }
