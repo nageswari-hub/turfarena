@@ -315,6 +315,7 @@
             <h2 class="card-title">Tournament Bracket Generator</h2>
             <p class="card-sub">Auto-generate a 4-team or 8-team knockout bracket and reserve turf slots automatically.</p>
           </div>
+          <span class="badge badge-offpeak">Eligible Approved Teams: ${(trn.registeredTeams || []).filter((t) => t.status === 'approved').length}</span>
         </div>
         <form id="bracketGenForm" style="display:flex; flex-direction:column; gap:12px;">
           <div class="field-row">
@@ -421,6 +422,9 @@
 
     container.querySelector('#bracketGenForm').addEventListener('submit', (e) => {
       e.preventDefault();
+      if (!window.confirm('Generate a new knockout bracket? This will replace any existing bracket matches.')) {
+        return;
+      }
       const halfDuration = Number(halfDurationInput.value);
       const maxSquadSize = Number(maxSquadSizeInput.value);
       const scoringType = scoringTypeSelect.value;
