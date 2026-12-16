@@ -89,6 +89,16 @@
         rainPolicy: 'wallet_100',
         rainAutoRefund: true
       },
+      venue: {
+        complexName: 'TurfArena Sports Complex',
+        ownerName: 'Vikramaditya Rao',
+        contactPhone: '+91 98765 43210',
+        contactEmail: 'owner@turfarena.app',
+        address: 'Plot 14, Sports Hub Road, Madhapur, Hyderabad',
+        gstin: '36AABCT1234F1Z5',
+        openHour: 6,
+        closeHour: 23
+      },
       slotOverrides: {
         [`turf-b_${today}_14`]: { status: 'maintenance', note: 'Infill brushing & floodlight check' }
       },
@@ -690,6 +700,33 @@
     return totalRefunded;
   }
 
+  function updateVenueProfile(updates) {
+    const open = Number(updates.openHour);
+    const close = Number(updates.closeHour);
+    if (!Number.isInteger(open) || !Number.isInteger(close) || open < 0 || close > 23 || open >= close) {
+      throw new Error('Operating hours must satisfy 0 <= openHour < closeHour <= 23');
+    }
+    state.venue = {
+      ...(state.venue || {}),
+      complexName: String(updates.complexName || '').trim(),
+      ownerName: String(updates.ownerName || '').trim(),
+      contactPhone: String(updates.contactPhone || '').trim(),
+      contactEmail: String(updates.contactEmail || '').trim(),
+      address: String(updates.address || '').trim(),
+      gstin: String(updates.gstin || '').trim(),
+      openHour: open,
+      closeHour: close
+    };
+    notify();
+    syncApi('/api/owner/venue', 'PUT', state.venue);
+  }
+
+  function getOperatingHours() {
+    const open = Math.max(0, Math.min(22, Number(state.venue?.openHour ?? 6)));
+    const close = Math.max(open + 1, Math.min(23, Number(state.venue?.closeHour ?? 23)));
+    return Array.from({ length: close - open + 1 }, (_, i) => i + open);
+  }
+
   function updateTurfPricing(turfId, updates) {
     const turf = getTurf(turfId);
     Object.assign(turf, {
@@ -1174,6 +1211,8 @@
     toggleSlotOverride,
     declareRainWindow,
     updateTurfPricing,
+    updateVenueProfile,
+    getOperatingHours,
     updateRules,
     generateBracket,
     updateMatchScore,

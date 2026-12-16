@@ -3,6 +3,7 @@ const Turf = require('../models/Turf');
 const Booking = require('../models/Booking');
 const SlotOverride = require('../models/SlotOverride');
 const PlatformConfig = require('../models/PlatformConfig');
+const Venue = require('../models/Venue');
 const { getHydratedState, todayISO } = require('../utils/seed');
 
 const router = express.Router();
@@ -55,6 +56,54 @@ async function applySlotOverride(turfId, date, hour, mode) {
 
   return { cleared: false, refundedCount };
 }
+
+router.get('/venue', async (req, res, next) => {
+  try {
+    let venue = await Venue.findOne({ key: 'default' }).lean();
+    if (!venue) {
+      venue = (await Venue.create({ key: 'default' })).toObject();
+    }
+    res.json({ venue });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/venue', async (req, res, next) => {
+  try {
+    const { complexName, ownerName, contactPhone, contactEmail, address, gstin, openHour, closeHour } =
+      req.body;
+    const open = Number(openHour);
+    const close = Number(closeHour);
+    if (!complexName || !String(complexName).trim()) {
+      return res.status(400).json({ error: 'Complex name is required' });
+    }
+    if (!Number.isInteger(open) || !Number.isInteger(close) || open < 0 || close > 23 || open >= close) {
+      return res.status(400).json({ error: 'Operating hours must satisfy 0 <= openHour < closeHour <= 23' });
+    }
+
+    const venue = await Venue.findOneAndUpdate(
+      { key: 'default' },
+      {
+        key: 'default',
+        complexName: String(complexName).trim(),
+        ownerName: String(ownerName || '').trim(),
+        contactPhone: String(contactPhone || '').trim(),
+        contactEmail: String(contactEmail || '').trim(),
+        address: String(address || '').trim(),
+        gstin: String(gstin || '').trim(),
+        openHour: open,
+        closeHour: close
+      },
+      { upsert: true, new: true }
+    );
+
+    const state = await getHydratedState();
+    res.json({ venue: venue.toObject(), state });
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.put('/turfs/:id/pricing', async (req, res, next) => {
   try {
