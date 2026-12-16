@@ -2,11 +2,11 @@ const express = require('express');
 const Turf = require('../models/Turf');
 const Booking = require('../models/Booking');
 const Team = require('../models/Team');
+const SlotHold = require('../models/SlotHold');
 const { quoteSlots } = require('../utils/slotPricing');
 const PlatformConfig = require('../models/PlatformConfig');
 const { getHydratedState, todayISO } = require('../utils/seed');
-const SlotHold = require('../models/SlotHold');
-const { selectedSlots, blockedHours } = require('../utils/availability');
+const { validTurfId, validDate, selectedSlots, blockedHours } = require('../utils/availability');
 
 const router = express.Router();
 
@@ -72,6 +72,54 @@ function calculateRefund(booking, rules) {
   };
 }
 
+async function validateCart(req, res, next) {
+  try {
+    const { slots } = req.body || {};
+    const reject = (status, error) => res.status(status).json({ valid: false, error });
+    if (!Array.isArray(slots) || !slots.length || slots.length > 4) {
+      return reject(400, 'Select 1 to 4 consecutive hours.');
+    }
+    const { turfId, date } = slots[0] || {};
+    if (!validTurfId(turfId) || !validDate(date)) return reject(400, 'Invalid turf or date.');
+    if (slots.some(s => s?.turfId !== turfId || s.date !== date ||
+        !Number.isInteger(s.hour) || s.hour < 6 || s.hour > 23)) {
+      return reject(400, 'Choose hourly slots from 06:00 to midnight on one turf and date.');
+    }
+    const hours = slots.map(s => s.hour).sort((a, b) => a - b);
+    if (new Set(hours).size !== hours.length) return reject(400, 'Duplicate slots are not allowed.');
+    if (hours.some((hour, i) => hour !== hours[0] + i)) {
+      return reject(400, 'Select consecutive hours without gaps.');
+    }
+    const turf = await Turf.findOne({ id: turfId, archived: { $ne: true } }).lean();
+    if (!turf) return reject(404, 'Venue not found.');
+    const [blocked, existing] = await Promise.all([
+      blockedHours(turfId, date),
+      Booking.find({
+        date, status: { $in: ['confirmed', 'split_pending'] },
+        // Older bookings only recorded the captain's name.
+        $or: [{ playerId: req.user._id }, { playerId: null, captainName: req.user.name }]
+      }, 'hour dailyPosition').lean()
+    ]);
+    for (const hour of hours) {
+      if (blocked.has(hour)) return reject(409, hour + ':00 is unavailable (' + blocked.get(hour).status + ').');
+      if (existing.some(b => b.hour === hour)) return reject(409, 'You already have a booking at ' + hour + ':00.');
+    }
+    if (existing.length + hours.length > 4) {
+      return reject(409, 'Daily limit is 4 hours. You already have ' + existing.length + ' booked.');
+    }
+    const positions = [1, 2, 3, 4].filter(n => !existing.some(b => b.dailyPosition === n));
+    req.cart = { date, positions, quote: quoteSlots(turf, hours) };
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
+
+router.post('/validate', validateCart, (req, res) => {
+  const { quote } = req.cart;
+  res.json({ valid: true, totalPrice: quote.totalPayable, ...quote });
+});
+
 router.post('/', selectedSlots, async (req, res, next) => {
   try {
     const { holdId, teamName, paymentMode = 'full', splitShares = 4 } = req.body;
@@ -92,6 +140,15 @@ router.post('/', selectedSlots, async (req, res, next) => {
     if (hours.some(hour => blocked.has(hour))) {
       return res.status(409).json({ error: 'A selected slot is no longer available.' });
     }
+    const existing = await Booking.find({
+      date, status: { $in: ['confirmed', 'split_pending'] },
+      $or: [{ playerId: req.user._id }, { playerId: null, captainName: req.user.name }]
+    }, 'hour dailyPosition').lean();
+    if (existing.length + hours.length > 4) {
+      return res.status(409).json({ error: 'Daily limit is 4 hours. You already have ' + existing.length + ' booked.' });
+    }
+    const positions = [1, 2, 3, 4].filter(n => !existing.some(b => b.dailyPosition === n));
+
     const user = req.user;
     const owner = { userId: user._id, holdId };
     const selection = { ...owner, turfId, date, hour: { $in: hours } };
@@ -136,6 +193,7 @@ router.post('/', selectedSlots, async (req, res, next) => {
         id: bookingRef + (hours.length > 1 ? '-' + (idx + 1) : ''),
         bookingRef,
         playerId: user._id,
+        dailyPosition: positions[idx],
         ...(paymentMode === 'full' && idx === 0 && { paymentRef: req.verifiedPayment.transactionRef }),
         turfId,
         date,
@@ -229,6 +287,7 @@ router.patch('/:id/split-allocations', async (req, res, next) => {
     const state = await getHydratedState();
     res.json({ booking: updated.toObject(), state });
   } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Booking availability changed. Please refresh your selection.' });
     next(err);
   }
 });
