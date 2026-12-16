@@ -276,6 +276,7 @@
                   .join('')}
               </select>
             </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="venueInfoBtn">Venue Info</button>
           </div>
         </div>
 
@@ -292,6 +293,8 @@
       </div>
       ${dock}
     `;
+
+    container.querySelector('#venueInfoBtn').addEventListener('click', () => openVenueInfo(turf, helpers));
 
     container.querySelector('#playerDateInput').addEventListener('change', (e) => {
       selectedHours.clear();
@@ -323,6 +326,56 @@
     const bookBtn = container.querySelector('#openBookModalBtn');
     if (bookBtn) {
       bookBtn.addEventListener('click', () => openBookingModal(turf, selectedArray, totalSelectedAmount, helpers));
+    }
+  }
+
+  async function openVenueInfo(turf, helpers) {
+    helpers.openModal(`
+      <div class="modal-header">
+        <h3 style="margin:0">Venue Info</h3>
+        <button class="btn btn-ghost btn-sm" id="closeModalBtn">Close</button>
+      </div>
+      <div id="venueDetails" role="status">Loading venue details…</div>
+    `);
+    const details = document.getElementById('venueDetails');
+    document.getElementById('closeModalBtn').focus();
+    try {
+      let venue = turf;
+      if (S.isApiConnected()) {
+        const response = await fetch('/api/turfs/' + encodeURIComponent(turf.id));
+        if (!response.ok) {
+          throw new Error(response.status === 404 ? 'Venue not found.' : 'Could not load venue details.');
+        }
+        venue = await response.json();
+      }
+      if (!details.isConnected) return;
+      const chip = (label, available) => {
+        const value = available == null ? 'Not listed' : available ? 'Yes' : 'No';
+        return `<span class="badge ${available ? 'badge-offpeak' : 'badge-booked'}">${label}: ${value}</span>`;
+      };
+      details.innerHTML = `
+        <h2 class="card-title">${S.escapeHTML(venue.name)}</h2>
+        <p class="card-sub">${S.escapeHTML(venue.sport || venue.size)}</p>
+        <p>Dimensions · ${S.escapeHTML(venue.dimensions || 'Not listed')}</p>
+        <p>Surface · ${S.escapeHTML(venue.surface)}</p>
+        <p>Off-peak · <strong>${S.formatINR(venue.offPeakRate)}/hr</strong></p>
+        <p>Peak · <strong>${S.formatINR(venue.peakRate)}/hr</strong></p>
+        <h4>Amenities</h4>
+        <div class="legend">
+          ${chip('Parking', venue.parking)}
+          ${chip('Floodlights', venue.floodlights)}
+          ${(venue.amenities || []).map(item =>
+            `<span class="badge badge-offpeak">${S.escapeHTML(item)}</span>`).join('')}
+        </div>`;
+    } catch (err) {
+      if (details.isConnected) {
+        details.textContent = err.message;
+        const retry = document.createElement('button');
+        retry.className = 'btn btn-ghost btn-sm';
+        retry.textContent = 'Retry';
+        retry.onclick = () => openVenueInfo(turf, helpers);
+        details.append(' ', retry);
+      }
     }
   }
 
