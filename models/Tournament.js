@@ -5,6 +5,11 @@ const matchEventSchema = new mongoose.Schema(
     minute: { type: Number, required: true },
     team: { type: String, required: true },
     type: { type: String, required: true },
+    playerId: { type: String, default: '' },
+    outgoingPlayerId: { type: String, default: '' },
+    incomingPlayerId: { type: String, default: '' },
+    createdBy: { type: String, default: 'admin' },
+    timestamp: { type: Date, default: Date.now },
     detail: { type: String, default: '' }
   },
   { _id: false }
