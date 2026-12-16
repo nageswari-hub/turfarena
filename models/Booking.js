@@ -20,6 +20,16 @@ const paymentTransactionSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const splitReminderSchema = new mongoose.Schema(
+  {
+    recipientName: { type: String, required: true },
+    reminderType: { type: String, default: 'in_app' },
+    sentBy: { type: String, default: '' },
+    createdAt: { type: Date, default: Date.now }
+  },
+  { _id: false }
+);
+
 const bookingSchema = new mongoose.Schema(
   {
     id: { type: String, required: true, unique: true },
@@ -41,6 +51,7 @@ const bookingSchema = new mongoose.Schema(
     splitLink: { type: String, default: '' },
     teammates: [teammateSchema],
     paymentTransactions: [paymentTransactionSchema],
+    splitReminders: [splitReminderSchema],
     refundAmount: { type: Number, default: 0 },
     refundNote: { type: String, default: '' }
   },

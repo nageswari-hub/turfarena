@@ -9,6 +9,7 @@ const { simulatePayment } = require('../utils/paymentSimulator');
 const router = express.Router();
 
 const SPLIT_EXPIRY_MINUTES = Math.max(1, Number(process.env.SPLIT_EXPIRY_MINUTES) || 60);
+const REMINDER_COOLDOWN_MINUTES = Math.max(1, Number(process.env.REMINDER_COOLDOWN_MINUTES) || 30);
 
 async function expireOverdueSplitBookings(now = new Date()) {
   const result = await Booking.updateMany(
@@ -342,6 +343,82 @@ router.post('/:id/split-pay', async (req, res, next) => {
       paidAmount: newPaidAmount,
       remainingAmount: Math.max(0, totalAmount - newPaidAmount),
       state
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/reminders', async (req, res, next) => {
+  try {
+    const booking = await Booking.findOne({ id: req.params.id });
+    if (!booking) return res.status(404).json({ error: 'Booking not found' });
+    if (booking.paymentMode !== 'split' || booking.status !== 'split_pending') {
+      return res.status(400).json({ error: 'Reminders are only available for pending split bookings' });
+    }
+    if (booking.captainName !== req.user.name) {
+      return res.status(403).json({ error: 'Only the booking captain can send reminders' });
+    }
+
+    const unpaidTeammates = booking.teammates.filter((t) => !t.paid);
+    if (unpaidTeammates.length === 0) {
+      return res.status(400).json({ error: 'All teammates have already paid' });
+    }
+
+    const requestedName =
+      typeof req.body.recipientName === 'string' && req.body.recipientName.trim()
+        ? req.body.recipientName.trim()
+        : null;
+    const targets = requestedName
+      ? unpaidTeammates.filter((t) => t.name.toLowerCase() === requestedName.toLowerCase())
+      : unpaidTeammates;
+
+    if (targets.length === 0) {
+      return res.status(400).json({ error: 'No matching unpaid teammate found' });
+    }
+
+    const cooldownMs = REMINDER_COOLDOWN_MINUTES * 60 * 1000;
+    const now = Date.now();
+    const existingReminders = Array.isArray(booking.splitReminders) ? booking.splitReminders : [];
+
+    const newReminders = [];
+    const skippedCooldown = [];
+
+    for (const teammate of targets) {
+      const recent = existingReminders.some(
+        (r) =>
+          r.recipientName.toLowerCase() === teammate.name.toLowerCase() &&
+          now - new Date(r.createdAt).getTime() < cooldownMs
+      );
+      if (recent) {
+        skippedCooldown.push(teammate.name);
+      } else {
+        newReminders.push({
+          recipientName: teammate.name,
+          reminderType: 'in_app',
+          sentBy: req.user.name,
+          createdAt: new Date(now)
+        });
+      }
+    }
+
+    if (newReminders.length === 0) {
+      return res.status(429).json({
+        error: `Reminder cooldown active (${REMINDER_COOLDOWN_MINUTES} minutes)`,
+        skippedCooldown
+      });
+    }
+
+    const updated = await Booking.findOneAndUpdate(
+      { id: booking.id, status: 'split_pending' },
+      { $push: { splitReminders: { $each: newReminders } } },
+      { new: true }
+    );
+
+    res.json({
+      remindersSent: newReminders,
+      skippedCooldown,
+      splitReminders: updated.splitReminders
     });
   } catch (err) {
     next(err);
