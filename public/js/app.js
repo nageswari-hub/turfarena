@@ -47,6 +47,8 @@
   const toastStack = document.getElementById('toastStack');
   const resetDemoBtn = document.getElementById('resetDemoBtn');
   const registerBtn = document.getElementById('registerBtn');
+  const loginBtn = document.getElementById('loginBtn');
+  const logoutBtn = document.getElementById('logoutBtn');
 
   function toast(message, type = 'success') {
     const el = document.createElement('div');
@@ -162,6 +164,89 @@
     });
   }
 
+  function openLoginModal(helpers) {
+    helpers.openModal(`
+      <div class="modal-header">
+        <div>
+          <h3 style="margin:0;">Login to TurfArena</h3>
+          <div class="text-sm muted">Enter your credentials to continue</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="closeModalBtn">Close</button>
+      </div>
+      <form id="loginForm" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="field">
+          <label for="loginEmail">Email Address</label>
+          <input class="input" type="email" id="loginEmail" name="email" required autocomplete="email" placeholder="you@example.com" />
+        </div>
+        <div class="field">
+          <label for="loginPassword">Password</label>
+          <input class="input" type="password" id="loginPassword" name="password" required autocomplete="current-password" placeholder="Enter your password" />
+        </div>
+        <div class="field">
+          <button class="btn btn-primary btn-full" type="submit" id="loginSubmitBtn">
+            <span id="loginBtnText">Sign In</span>
+            <span id="loginBtnLoading" class="hidden" style="display:inline-flex;align-items:center;gap:6px;">
+              <span class="spinner" style="width:14px;height:14px;border:2px solid #032219;border-right-color:transparent;border-radius:50%;animation:spin 0.8s linear infinite;"></span>
+              Signing in...
+            </span>
+          </button>
+        </div>
+        <p class="text-sm muted" style="text-align:center;margin:0;">
+          Don't have an account? <button type="button" class="btn btn-ghost btn-sm" id="switchToRegister">Register</button>
+        </p>
+      </form>
+      <style>
+        @keyframes spin { to { transform: rotate(360deg); } }
+      </style>
+    `);
+
+    const form = document.getElementById('loginForm');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const submitBtn = document.getElementById('loginSubmitBtn');
+      const btnText = document.getElementById('loginBtnText');
+      const btnLoading = document.getElementById('loginBtnLoading');
+
+      const formData = new FormData(form);
+      const payload = {
+        email: formData.get('email').trim().toLowerCase(),
+        password: formData.get('password')
+      };
+
+      const errors = [];
+      if (!payload.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)) errors.push('Valid email is required');
+      if (!payload.password) errors.push('Password is required');
+
+      if (errors.length > 0) {
+        helpers.toast(errors[0], 'danger');
+        return;
+      }
+
+      submitBtn.disabled = true;
+      btnText.classList.add('hidden');
+      btnLoading.classList.remove('hidden');
+
+      try {
+        const result = await S.loginUser(payload);
+        helpers.closeModal();
+        helpers.toast(`Welcome back, ${result.user.name}!`);
+        helpers.rerender();
+      } catch (err) {
+        const msg = err.details?.errors ? err.details.errors[0] : (err.message || 'Login failed');
+        helpers.toast(msg, 'danger');
+      } finally {
+        submitBtn.disabled = false;
+        btnText.classList.remove('hidden');
+        btnLoading.classList.add('hidden');
+      }
+    });
+
+    document.getElementById('switchToRegister').addEventListener('click', () => {
+      helpers.closeModal();
+      openRegistrationModal(helpers);
+    });
+  }
+
   function openModal(html) {
     modalCard.innerHTML = html;
     modalBackdrop.classList.remove('hidden');
@@ -206,13 +291,37 @@
 
     topbarKicker.textContent = meta.kicker;
     topbarTitle.textContent = currentTab.label;
-    userBadge.innerHTML = `
-      <div class="avatar">${S.escapeHTML(meta.avatar)}</div>
-      <div>
-        <div class="user-name">${S.escapeHTML(meta.userName)}</div>
-        <div class="user-role">${S.escapeHTML(meta.userRole)}</div>
-      </div>
-    `;
+
+    // Update user badge with logged-in user or default role meta
+    if (state.auth?.user) {
+      const u = state.auth.user;
+      const initials = u.name.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2);
+      const roleLabel = u.role === 'captain' ? 'Captain' : 'Player';
+      const teamLabel = u.teamName ? ` • ${u.teamName}` : '';
+      userBadge.innerHTML = `
+        <div class="avatar">${S.escapeHTML(initials)}</div>
+        <div>
+          <div class="user-name">${S.escapeHTML(u.name)}</div>
+          <div class="user-role">${S.escapeHTML(roleLabel)}${S.escapeHTML(teamLabel)}</div>
+        </div>
+      `;
+      // Show logout, hide register/login
+      if (registerBtn) registerBtn.style.display = 'none';
+      if (loginBtn) loginBtn.style.display = 'none';
+      if (logoutBtn) logoutBtn.style.display = 'inline-flex';
+    } else {
+      userBadge.innerHTML = `
+        <div class="avatar">${S.escapeHTML(meta.avatar)}</div>
+        <div>
+          <div class="user-name">${S.escapeHTML(meta.userName)}</div>
+          <div class="user-role">${S.escapeHTML(meta.userRole)}</div>
+        </div>
+      `;
+      // Show register/login, hide logout
+      if (registerBtn) registerBtn.style.display = 'inline-flex';
+      if (loginBtn) loginBtn.style.display = 'inline-flex';
+      if (logoutBtn) logoutBtn.style.display = 'none';
+    }
 
     if (dbModeBadge) {
       if (S.isApiConnected()) {
@@ -296,6 +405,19 @@
     toast,
     rerender: renderAll
   }));
+
+  loginBtn.addEventListener('click', () => openLoginModal({
+    openModal,
+    closeModal,
+    toast,
+    rerender: renderAll
+  }));
+
+  logoutBtn.addEventListener('click', () => {
+    S.logoutUser();
+    toast('Logged out successfully.', 'warn');
+    renderAll();
+  });
 
   S.subscribe(renderAll);
   renderAll();
