@@ -241,7 +241,7 @@
         let badgeClass = 'badge-offpeak';
         if (info.status === 'available' && info.isPeak) badgeClass = 'badge-peak';
         else if (info.status === 'booked') badgeClass = 'badge-booked';
-        else if (info.status === 'split_pending') badgeClass = 'badge-split';
+        else if (info.status === 'split_pending' || info.status === 'in checkout') badgeClass = 'badge-split';
         else if (info.status === 'tournament') badgeClass = 'badge-tournament';
         else if (info.status === 'rain_affected' || info.status === 'maintenance') badgeClass = 'badge-rain';
 
@@ -318,6 +318,7 @@
           <span class="badge badge-offpeak">Off-Peak Open</span>
           <span class="badge badge-peak">Peak Pricing</span>
           <span class="badge badge-split">Split Pending</span>
+          <span class="badge badge-split">In Checkout</span>
           <span class="badge badge-booked">Booked</span>
           <span class="badge badge-tournament">Tournament Reserved</span>
           <span class="badge badge-rain">Rain / Maintenance</span>
@@ -331,6 +332,11 @@
     container.querySelector('#venueInfoBtn').addEventListener('click', () => openVenueInfo(turf, helpers));
     if (!rows) {
       loadSlots(container.querySelector('.slot-grid'), helpers, venues, turf.id, state.selectedDate);
+    } else if (rows.some(row => row.expiresAt)) {
+      const grid = container.querySelector('.slot-grid');
+      setTimeout(() => {
+        if (grid.isConnected) helpers.rerender();
+      }, 15000);
     }
 
     container.querySelector('#playerDateInput').addEventListener('change', (e) => {
@@ -457,6 +463,36 @@
   function openBookingModal(turf, hours, quote, helpers) {
     const totalAmount = quote.totalPayable;
     const state = S.getState();
+    const slots = hours.map(hour => ({ turfId: turf.id, date: state.selectedDate, hour }));
+    const headers = S.getAuthHeaders();
+    let holdId, timer, deadline;
+    let closed = false;
+    let submitting = false;
+
+    async function release() {
+      clearInterval(timer);
+      if (!holdId) return;
+      const id = holdId;
+      holdId = null;
+      try {
+        const result = await fetch('/api/slots/release', {
+          method: 'POST', headers, body: JSON.stringify({ holdId: id }), keepalive: true
+        });
+        if (!result.ok && result.status !== 404) throw new Error();
+      } catch {
+        helpers.toast('Could not release the hold. It will expire automatically.', 'danger');
+      } finally {
+        helpers.rerender();
+      }
+    }
+
+    function cancel() {
+      closed = true;
+      window.removeEventListener('pagehide', cancel);
+      clearInterval(timer);
+      if (!submitting) release();
+    }
+
     helpers.openModal(`
       <div class="modal-header">
         <div>
@@ -495,9 +531,47 @@
             100% refund &ge; ${state.rules.fullRefundHours}h before kickoff • ${state.rules.partialRefundPercent}% refund ${state.rules.partialRefundHours}h–${state.rules.fullRefundHours}h before • Auto 100% credit on rain disruption.
           </div>
         </div>
-        <button class="btn btn-primary btn-full" id="confirmBookingSubmit">Confirm Booking (${S.formatINR(totalAmount)})</button>
+        <div id="holdClock" class="badge badge-peak" role="timer">Reserving selected slots…</div>
+        <button class="btn btn-primary btn-full" id="confirmBookingSubmit" disabled>Confirm Booking (${S.formatINR(totalAmount)})</button>
       </div>
-    `);
+    `, cancel);
+    window.addEventListener('pagehide', cancel);
+    const clock = document.getElementById('holdClock');
+    const submit = document.getElementById('confirmBookingSubmit');
+    function tick() {
+      const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      if (!seconds) {
+        clearInterval(timer);
+        submit.disabled = true;
+        clock.textContent = 'Hold expired. Close and select your slots again.';
+        if (!submitting) helpers.rerender();
+        return;
+      }
+      const pad = n => String(n).padStart(2, '0');
+      clock.textContent = 'Held for ' + pad(Math.floor(seconds / 60)) + ':' + pad(seconds % 60);
+    }
+
+    async function reserve() {
+      const started = Date.now();
+      try {
+        const response = await fetch('/api/slots/hold', {
+          method: 'POST', headers, body: JSON.stringify({ slots })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(response.status === 401 ? 'Sign in to reserve slots.' : data.error);
+        holdId = data.holdId;
+        if (closed) return release();
+        deadline = started + Date.parse(data.expiresAt) - Date.parse(data.serverTime);
+        submit.disabled = false;
+        timer = setInterval(tick, 1000);
+        tick();
+      } catch (err) {
+        if (closed) return;
+        clock.textContent = err.message || 'Unable to reserve slots.';
+        helpers.rerender();
+      }
+    }
+    reserve();
 
     const modeSelect = document.getElementById('bkPaymentMode');
     const sharesWrap = document.getElementById('bkSharesWrap');
@@ -505,19 +579,25 @@
       sharesWrap.style.display = modeSelect.value === 'split' ? 'flex' : 'none';
     });
 
-    document.getElementById('confirmBookingSubmit').addEventListener('click', () => {
+    submit.addEventListener('click', async () => {
+      if (!holdId || submitting || closed || Date.now() >= deadline) return;
+      submitting = true;
+      submit.disabled = true;
       const teamName = document.getElementById('bkTeamName').value.trim() || state.playerProfile.team;
       const paymentMode = modeSelect.value;
       const splitShares = Number(document.getElementById('bkShares').value);
-      const slots = hours.map((h) => ({ turfId: turf.id, date: state.selectedDate, hour: h }));
-      const created = S.createBookings(slots, {
-        quote,
-        teamName,
-        captainName: state.playerProfile.name,
-        paymentMode,
-        splitShares
-      });
+      let created;
+      try {
+        created = await S.createBookings(slots, { holdId, teamName, paymentMode, splitShares });
+      } catch (err) {
+        submitting = false;
+        clock.textContent = err.message;
+        await release();
+        return;
+      }
+      holdId = null;
       selectedHours.clear();
+      if (closed) return;
       helpers.closeModal();
       helpers.toast(
         paymentMode === 'split'

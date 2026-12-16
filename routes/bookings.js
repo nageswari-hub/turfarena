@@ -1,5 +1,7 @@
 const express = require('express');
 const Turf = require('../models/Turf');
+const SlotHold = require('../models/SlotHold');
+const { selectedSlots, blockedHours } = require('../utils/availability');
 const Booking = require('../models/Booking');
 const { quoteSlots } = require('../utils/slotPricing');
 const PlatformConfig = require('../models/PlatformConfig');
@@ -39,41 +41,25 @@ function calculateRefund(booking, rules) {
   };
 }
 
-router.post('/', async (req, res, next) => {
+router.post('/', selectedSlots, async (req, res, next) => {
   try {
-    const { slots, teamName, captainName, paymentMode, splitShares, customSplits } = req.body;
-    if (!Array.isArray(slots) || slots.length === 0) {
-      return res.status(400).json({ error: 'At least one slot is required' });
+    const { slots, holdId, teamName, paymentMode, splitShares } = req.body;
+    const { turfId, date, hours } = req.selection;
+    if (!holdId || typeof holdId !== 'string') return res.status(409).json({ error: 'Open checkout to reserve these slots.' });
+    const turf = await Turf.findOne({ id: turfId, archived: { $ne: true } }).lean();
+    if (!turf) return res.status(404).json({ error: 'Venue not found.' });
+    const blocked = await blockedHours(turfId, date, false);
+    if (hours.some(hour => blocked.has(hour))) {
+      return res.status(409).json({ error: 'A selected slot is no longer available.' });
     }
-
-    // Use authenticated user's info
     const user = req.user;
     const defaultTeam = user.teamName || user.name;
-    const defaultCaptain = user.name;
-    const groupCode = Math.floor(1000 + Math.random() * 9000);
-    const created = [];
-
-    for (let idx = 0; idx < slots.length; idx++) {
-      const slot = slots[idx];
-      const turf = await Turf.findOne({ id: slot.turfId }).lean();
-      if (!turf) {
-        return res.status(404).json({ error: `Turf ${slot.turfId} not found` });
-      }
-
-      const conflict = await Booking.findOne({
-        turfId: slot.turfId,
-        date: slot.date,
-        hour: Number(slot.hour),
-        status: { $nin: ['cancelled', 'rain_refunded'] }
-      }).lean();
-      if (conflict) {
-        return res.status(409).json({ error: `Slot ${slot.date} ${slot.hour}:00 is already booked` });
-      }
-
+    const groupCode = holdId;
+    const documents = slots.map((slot, idx) => {
       const { totalPayable: price, isPeak: peak } = quoteSlots(turf, [Number(slot.hour)]).items[0];
       const shares = paymentMode === 'split' ? Math.max(2, Number(splitShares || 4)) : 1;
       const perShare = Math.round(price / shares);
-      const cap = captainName || defaultCaptain;
+      const cap = user.name;
 
       const teammates = [];
       for (let i = 0; i < shares; i++) {
@@ -84,7 +70,7 @@ router.post('/', async (req, res, next) => {
         });
       }
 
-      const doc = await Booking.create({
+      return {
         id: `BK-${groupCode}${slots.length > 1 ? `-${idx + 1}` : ''}`,
         turfId: slot.turfId,
         date: slot.date,
@@ -99,13 +85,28 @@ router.post('/', async (req, res, next) => {
         splitPaidShares: 1,
         splitLink: paymentMode === 'split' ? `https://turfarena.app/pay/TA-${groupCode}` : '',
         teammates
-      });
-      created.push(doc.toObject());
-    }
+      };
+    });
+
+    let created;
+    await Booking.db.transaction(async session => {
+      const owner = { userId: user._id, holdId };
+      const held = await SlotHold.countDocuments(owner).session(session);
+      const consumed = await SlotHold.deleteMany({
+        ...owner, turfId, date, hour: { $in: hours }, expiresAt: { $gt: new Date() }
+      }, { session });
+      if (held !== hours.length || consumed.deletedCount !== hours.length) {
+        throw new Error('HOLD_EXPIRED');
+      }
+      created = await Booking.insertMany(documents, { session });
+    });
 
     const state = await getHydratedState();
     res.status(201).json({ created, state });
   } catch (err) {
+    if (err.message === 'HOLD_EXPIRED' || err.code === 11000) {
+      return res.status(409).json({ error: 'Hold expired or unavailable. Reopen checkout.' });
+    }
     next(err);
   }
 });
