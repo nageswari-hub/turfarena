@@ -47,6 +47,18 @@ const matchSchema = new mongoose.Schema(
     hour: { type: Number, required: true },
     nextMatchId: { type: String, default: null },
     nextSlot: { type: String, default: null },
+    scoreHistory: [
+      {
+        side: { type: String, enum: ['A', 'B'], required: true },
+        delta: { type: Number, required: true },
+        previousScore: { type: Number, required: true },
+        newScore: { type: Number, required: true },
+        actionType: { type: String, required: true },
+        performedBy: { type: String, required: true },
+        undone: { type: Boolean, default: false },
+        timestamp: { type: Date, default: Date.now }
+      }
+    ],
     stage: { type: String, enum: ['group', 'knockout'], default: 'knockout' },
     groupName: { type: String, default: null },
     tieBreaker: {

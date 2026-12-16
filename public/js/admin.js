@@ -117,6 +117,7 @@
           <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button class="btn btn-danger btn-sm" id="setLiveBtn" ${!isReady || isCompleted || match.status === 'live' ? 'disabled' : ''}>Go Live</button>
+              <button class="btn btn-ghost btn-sm" id="undoScoreBtn" ${!isReady || isCompleted || !(match.scoreHistory || []).some((h) => !h.undone) ? 'disabled' : ''}>Undo Last Score</button>
               <button class="btn btn-violet btn-sm" id="finalizeMatchBtn" ${!isReady || isCompleted ? 'disabled' : ''}>Finalize Match &amp; Advance Winner</button>
             </div>
             ${
@@ -290,6 +291,19 @@
       activeMatchId = e.target.value;
       helpers.rerender();
     });
+
+    const undoScoreBtn = container.querySelector('#undoScoreBtn');
+    if (undoScoreBtn) {
+      undoScoreBtn.addEventListener('click', async () => {
+        if (!window.confirm('Undo the most recent score change?')) return;
+        try {
+          await S.undoMatchScore(match.id);
+          helpers.toast('Last score action undone.');
+        } catch (err) {
+          helpers.toast(err?.message || 'Unable to undo score.', 'error');
+        }
+      });
+    }
 
     container.querySelectorAll('[data-edit-event]').forEach((btn) => {
       btn.addEventListener('click', async () => {

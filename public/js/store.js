@@ -1089,6 +1089,10 @@
     );
   }
 
+  function undoMatchScore(matchId) {
+    return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/score/undo`, 'POST', {});
+  }
+
   function correctMatchEvent(matchId, eventId, payload) {
     return syncApi(
       `/api/tournament/matches/${encodeURIComponent(matchId)}/events/${encodeURIComponent(eventId)}`,
@@ -1431,6 +1435,7 @@
     checkMatchConflict,
     updateMatchSchedule,
     updateMatchScore,
+    undoMatchScore,
     correctMatchEvent,
     deleteMatchEvent,
     recordTieBreakerAttempt,

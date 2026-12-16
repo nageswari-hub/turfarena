@@ -411,13 +411,70 @@ router.patch('/matches/:id/score', async (req, res, next) => {
       return res.status(400).json({ error: 'Match already completed' });
     }
 
+    const numDelta = Number(delta);
+    if (!['A', 'B'].includes(side) || !Number.isInteger(numDelta) || numDelta === 0) {
+      return res.status(400).json({ error: 'Valid side (A or B) and non-zero integer delta are required.' });
+    }
+
+    const previousScore = side === 'A' ? Number(match.scoreA) : Number(match.scoreB);
+    const newScore = previousScore + numDelta;
+    if (newScore < 0) {
+      return res.status(400).json({ error: 'Score cannot be negative.' });
+    }
+
     if (match.status === 'scheduled') match.status = 'live';
-    if (side === 'A') match.scoreA = Math.max(0, Number(match.scoreA) + Number(delta));
-    if (side === 'B') match.scoreB = Math.max(0, Number(match.scoreB) + Number(delta));
+    if (side === 'A') match.scoreA = newScore;
+    if (side === 'B') match.scoreB = newScore;
+
+    match.scoreHistory = match.scoreHistory || [];
+    match.scoreHistory.push({
+      side,
+      delta: numDelta,
+      previousScore,
+      newScore,
+      actionType: numDelta > 0 ? 'increment' : 'decrement',
+      performedBy: req.user?.email || 'admin',
+      undone: false,
+      timestamp: new Date()
+    });
     await tournament.save();
 
     const state = await getHydratedState();
     res.json({ match, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/matches/:id/score/undo', async (req, res, next) => {
+  try {
+    const tournament = await Tournament.findOne({});
+    const match = tournament?.matches.find((m) => m.id === req.params.id);
+    if (!match) return res.status(404).json({ error: 'Match not found' });
+    if (match.status === 'completed') {
+      return res.status(400).json({ error: 'Cannot undo score on a completed match.' });
+    }
+
+    const history = match.scoreHistory || [];
+    let targetIdx = -1;
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (!history[i].undone) {
+        targetIdx = i;
+        break;
+      }
+    }
+    if (targetIdx === -1) {
+      return res.status(404).json({ error: 'No eligible score action to undo.' });
+    }
+
+    const entry = history[targetIdx];
+    if (entry.side === 'A') match.scoreA = Math.max(0, entry.previousScore);
+    if (entry.side === 'B') match.scoreB = Math.max(0, entry.previousScore);
+    entry.undone = true;
+
+    await tournament.save();
+    const state = await getHydratedState();
+    res.json({ match, undoneEntry: entry, state });
   } catch (err) {
     next(err);
   }
