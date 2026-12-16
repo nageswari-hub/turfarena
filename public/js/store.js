@@ -780,15 +780,35 @@
   }
 
   function updateTurfPricing(turfId, updates) {
+    const offPeak = Number(updates.offPeakRate);
+    const peak = Number(updates.peakRate);
+    const start = Number(updates.peakStart);
+    const end = Number(updates.peakEnd);
+
+    if (!Number.isFinite(offPeak) || offPeak <= 0 || !Number.isFinite(peak) || peak <= 0) {
+      throw new Error('Off-peak and peak rates must be greater than 0');
+    }
+    if (peak < offPeak) {
+      throw new Error('Peak rate must be >= off-peak rate');
+    }
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > 23 || start > end) {
+      throw new Error('Peak hours must be integers in 0–23 with start <= end');
+    }
+
     const turf = getTurf(turfId);
     Object.assign(turf, {
-      offPeakRate: Number(updates.offPeakRate),
-      peakRate: Number(updates.peakRate),
-      peakStart: Number(updates.peakStart),
-      peakEnd: Number(updates.peakEnd)
+      offPeakRate: offPeak,
+      peakRate: peak,
+      peakStart: start,
+      peakEnd: end
     });
     notify();
-    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}/pricing`, 'PUT', updates);
+    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}/pricing`, 'PUT', {
+      offPeakRate: offPeak,
+      peakRate: peak,
+      peakStart: start,
+      peakEnd: end
+    });
   }
 
   function updateRules(newRules) {
