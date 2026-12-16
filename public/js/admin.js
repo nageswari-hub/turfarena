@@ -121,6 +121,28 @@
             }
           </div>
 
+          <div class="card" style="background:var(--bg-elevated); margin-bottom:16px; padding:12px;">
+            <div style="font-weight:700; margin-bottom:8px;">Match Slot &amp; Turf Conflict Checker</div>
+            <div class="field-row" style="align-items:flex-end;">
+              <div class="field" style="flex:2;">
+                <label>Turf</label>
+                <select class="select" id="slotTurfSelect" ${isCompleted ? 'disabled' : ''}>
+                  ${state.turfs.map((t) => `<option value="${t.id}" ${t.id === match.turfId ? 'selected' : ''}>${S.escapeHTML(t.name)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="field" style="flex:1;">
+                <label>Date</label>
+                <input class="input" type="date" id="slotDateInput" value="${S.escapeHTML(match.date)}" ${isCompleted ? 'disabled' : ''} />
+              </div>
+              <div class="field" style="flex:1;">
+                <label>Hour (0-23)</label>
+                <input class="input" type="number" min="0" max="23" id="slotHourInput" value="${match.hour}" ${isCompleted ? 'disabled' : ''} />
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="saveSlotBtn" ${isCompleted ? 'disabled' : ''}>Save Schedule</button>
+            </div>
+            <div id="slotConflictBanner" class="text-sm" style="margin-top:8px;"></div>
+          </div>
+
           <div class="grid-2">
             <div class="card" style="background:var(--bg-elevated);">
               <h3 class="card-title" style="margin-bottom:10px;">Log Match Event</h3>
@@ -195,6 +217,50 @@
       activeMatchId = e.target.value;
       helpers.rerender();
     });
+
+    const slotTurf = container.querySelector('#slotTurfSelect');
+    const slotDate = container.querySelector('#slotDateInput');
+    const slotHour = container.querySelector('#slotHourInput');
+    const saveSlotBtn = container.querySelector('#saveSlotBtn');
+    const conflictBanner = container.querySelector('#slotConflictBanner');
+
+    async function runConflictCheck() {
+      if (!slotTurf || !slotDate || !slotHour || !saveSlotBtn || !conflictBanner) return;
+      try {
+        const res = await S.checkMatchConflict({
+          turfId: slotTurf.value,
+          date: slotDate.value,
+          hour: Number(slotHour.value),
+          excludeMatchId: match.id
+        });
+        if (res?.conflict) {
+          conflictBanner.innerHTML = `<span class="badge badge-live">${S.escapeHTML(res.message)}</span>`;
+          saveSlotBtn.disabled = true;
+        } else {
+          conflictBanner.innerHTML = '<span class="badge badge-offpeak">Slot Available</span>';
+          saveSlotBtn.disabled = isCompleted;
+        }
+      } catch (err) {
+        conflictBanner.innerHTML = `<span class="badge badge-live">${S.escapeHTML(err?.message || 'Unable to verify slot.')}</span>`;
+        saveSlotBtn.disabled = true;
+      }
+    }
+
+    if (slotTurf && slotDate && slotHour && saveSlotBtn) {
+      [slotTurf, slotDate, slotHour].forEach((el) => el.addEventListener('change', runConflictCheck));
+      saveSlotBtn.addEventListener('click', async () => {
+        try {
+          await S.updateMatchSchedule(match.id, {
+            turfId: slotTurf.value,
+            date: slotDate.value,
+            hour: Number(slotHour.value)
+          });
+          helpers.toast('Match schedule updated!');
+        } catch (err) {
+          helpers.toast(err?.message || 'Schedule conflict detected.', 'error');
+        }
+      });
+    }
 
     container.querySelectorAll('[data-score]').forEach((btn) => {
       btn.addEventListener('click', () => {

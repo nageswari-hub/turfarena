@@ -1007,6 +1007,14 @@
     return state.tournament;
   }
 
+  function checkMatchConflict(payload) {
+    return syncApi('/api/tournament/matches/check-conflict', 'POST', payload);
+  }
+
+  function updateMatchSchedule(matchId, payload) {
+    return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/schedule`, 'PATCH', payload);
+  }
+
   function updateTeamSeeds(tournamentId, orderedTeams) {
     const list = state.tournament.registeredTeams || [];
     const seedMap = new Map(orderedTeams.map((e) => [String(e.teamId), e.seedRank]));
@@ -1326,6 +1334,8 @@
     updateRules,
     generateBracket,
     updateTeamSeeds,
+    checkMatchConflict,
+    updateMatchSchedule,
     updateMatchScore,
     setMatchStatus,
     addMatchEvent,

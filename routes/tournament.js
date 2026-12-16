@@ -1,4 +1,5 @@
 const express = require('express');
+const Booking = require('../models/Booking');
 const Tournament = require('../models/Tournament');
 const { getHydratedState } = require('../utils/seed');
 
@@ -429,6 +430,112 @@ router.put('/:id/seeds', async (req, res, next) => {
       .sort((a, b) => (a.seedRank ?? Number.MAX_SAFE_INTEGER) - (b.seedRank ?? Number.MAX_SAFE_INTEGER));
     const state = await getHydratedState();
     res.json({ teams: seededTeams, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+async function checkTurfMatchConflict({ turfId, date, startHour, endHour, excludeMatchId }) {
+  const start = Number(startHour);
+  const end = endHour !== undefined ? Number(endHour) : start + 1;
+  if (!turfId || !date || !Number.isFinite(start) || !Number.isFinite(end)) {
+    return { error: 'turfId, date, and valid start/end hours are required.' };
+  }
+  if (start >= end) {
+    return { error: 'Start time must be before end time.' };
+  }
+
+  const tournament = await Tournament.findOne({});
+  const matches = tournament?.matches || [];
+  const conflictingMatch = matches.find((m) => {
+    if (excludeMatchId && m.id === excludeMatchId) return false;
+    if (m.turfId !== turfId || m.date !== date) return false;
+    const mStart = Number(m.hour);
+    const mEnd = mStart + 1;
+    return start < mEnd && end > mStart;
+  });
+
+  if (conflictingMatch) {
+    return {
+      conflict: true,
+      type: 'match',
+      message: `Conflict with match ${conflictingMatch.id} (${conflictingMatch.teamA} vs ${conflictingMatch.teamB}) at ${conflictingMatch.hour}:00.`,
+      conflictingItem: {
+        id: conflictingMatch.id,
+        teamA: conflictingMatch.teamA,
+        teamB: conflictingMatch.teamB,
+        date: conflictingMatch.date,
+        hour: conflictingMatch.hour
+      }
+    };
+  }
+
+  const bookings = await Booking.find({ turfId, date, status: { $ne: 'cancelled' } });
+  const conflictingBooking = bookings.find((b) => {
+    const bStart = Number(b.hour);
+    const bEnd = bStart + 1;
+    return start < bEnd && end > bStart;
+  });
+
+  if (conflictingBooking) {
+    return {
+      conflict: true,
+      type: 'booking',
+      message: `Conflict with existing turf booking (${conflictingBooking.teamName || 'Booked'}) at ${conflictingBooking.hour}:00.`,
+      conflictingItem: {
+        id: conflictingBooking.id || conflictingBooking._id,
+        teamName: conflictingBooking.teamName,
+        date: conflictingBooking.date,
+        hour: conflictingBooking.hour
+      }
+    };
+  }
+
+  return { conflict: false };
+}
+
+router.post('/matches/check-conflict', async (req, res, next) => {
+  try {
+    const { turfId, date, hour, endHour, excludeMatchId } = req.body;
+    const result = await checkTurfMatchConflict({
+      turfId,
+      date,
+      startHour: hour,
+      endHour,
+      excludeMatchId
+    });
+    if (result.error) return res.status(400).json({ error: result.error });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/matches/:id/schedule', async (req, res, next) => {
+  try {
+    const { turfId, date, hour, endHour } = req.body;
+    const tournament = await Tournament.findOne({});
+    const match = tournament?.matches.find((m) => m.id === req.params.id);
+    if (!match) return res.status(404).json({ error: 'Match not found' });
+
+    const result = await checkTurfMatchConflict({
+      turfId: turfId || match.turfId,
+      date: date || match.date,
+      startHour: hour !== undefined ? hour : match.hour,
+      endHour,
+      excludeMatchId: match.id
+    });
+
+    if (result.error) return res.status(400).json({ error: result.error });
+    if (result.conflict) return res.status(409).json(result);
+
+    if (turfId) match.turfId = turfId;
+    if (date) match.date = date;
+    if (hour !== undefined) match.hour = Number(hour);
+    await tournament.save();
+
+    const state = await getHydratedState();
+    res.json({ match, state });
   } catch (err) {
     next(err);
   }
