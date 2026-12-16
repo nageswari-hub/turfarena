@@ -1117,6 +1117,10 @@
     );
   }
 
+  function recordTieBreakerAttempt(matchId, payload) {
+    return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/tiebreaker`, 'POST', payload);
+  }
+
   function updateMatchScore(matchId, side, delta) {
     const m = state.tournament.matches.find((item) => item.id === matchId);
     if (!m || m.status === 'completed') return null;
@@ -1425,6 +1429,7 @@
     updateTeamApproval,
     updateTeamSeeds,
     updateMatchScore,
+    recordTieBreakerAttempt,
     setMatchStatus,
     addMatchEvent,
     finalizeMatch,

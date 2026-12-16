@@ -126,6 +126,52 @@
             }
           </div>
 
+          ${
+            match.scoreA === match.scoreB && isReady
+              ? `<div class="card" style="background:var(--bg-elevated); margin-bottom:16px; padding:12px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+                    <div style="font-weight:700;">${scoringType === 'runs' ? 'Super Over Tie-Breaker' : 'Penalty Shootout Tie-Breaker'}</div>
+                    <div style="display:flex; gap:6px; align-items:center;">
+                      ${match.tieBreaker?.suddenDeath ? '<span class="badge badge-live">SUDDEN DEATH</span>' : ''}
+                      <span class="badge badge-tournament">${match.tieBreaker?.scoreA ?? 0} : ${match.tieBreaker?.scoreB ?? 0}</span>
+                      ${match.tieBreaker?.winner ? `<span class="badge badge-offpeak">Winner: ${S.escapeHTML(match.tieBreaker.winner)}</span>` : ''}
+                    </div>
+                  </div>
+                  ${
+                    !match.tieBreaker?.winner
+                      ? `<div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+                          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                            <span class="text-sm"><strong>${S.escapeHTML(match.teamA)}:</strong></span>
+                            ${
+                              scoringType === 'runs'
+                                ? `<button type="button" class="btn btn-primary btn-sm" data-tb="A:run:1">+1</button>
+                                   <button type="button" class="btn btn-primary btn-sm" data-tb="A:run:4">+4</button>
+                                   <button type="button" class="btn btn-primary btn-sm" data-tb="A:run:6">+6</button>
+                                   <button type="button" class="btn btn-danger btn-sm" data-tb="A:wicket:0">Wicket</button>`
+                                : `<button type="button" class="btn btn-primary btn-sm" data-tb="A:scored:1">Scored</button>
+                                   <button type="button" class="btn btn-ghost btn-sm" data-tb="A:missed:0">Missed</button>`
+                            }
+                          </div>
+                          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                            <span class="text-sm"><strong>${S.escapeHTML(match.teamB)}:</strong></span>
+                            ${
+                              scoringType === 'runs'
+                                ? `<button type="button" class="btn btn-primary btn-sm" data-tb="B:run:1">+1</button>
+                                   <button type="button" class="btn btn-primary btn-sm" data-tb="B:run:4">+4</button>
+                                   <button type="button" class="btn btn-primary btn-sm" data-tb="B:run:6">+6</button>
+                                   <button type="button" class="btn btn-danger btn-sm" data-tb="B:wicket:0">Wicket</button>`
+                                : `<button type="button" class="btn btn-primary btn-sm" data-tb="B:scored:1">Scored</button>
+                                   <button type="button" class="btn btn-ghost btn-sm" data-tb="B:missed:0">Missed</button>`
+                            }
+                          </div>
+                        </div>
+                        <button type="button" class="btn btn-violet btn-sm" id="finalizeTieBreakerBtn">Finalize Tie-Breaker &amp; Advance Winner</button>`
+                      : ''
+                  }
+                </div>`
+              : ''
+          }
+
           <div class="grid-2">
             <div class="card" style="background:var(--bg-elevated);">
               <h3 class="card-title" style="margin-bottom:10px;">Log Match Event</h3>
@@ -200,6 +246,30 @@
       activeMatchId = e.target.value;
       helpers.rerender();
     });
+
+    container.querySelectorAll('[data-tb]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const [side, outcome, runsStr] = btn.dataset.tb.split(':');
+        try {
+          await S.recordTieBreakerAttempt(match.id, { side, outcome, runs: Number(runsStr) });
+          helpers.toast('Tie-breaker attempt recorded.');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to record tie-breaker attempt.', 'error');
+        }
+      });
+    });
+
+    const finalizeTbBtn = container.querySelector('#finalizeTieBreakerBtn');
+    if (finalizeTbBtn) {
+      finalizeTbBtn.addEventListener('click', async () => {
+        try {
+          await S.recordTieBreakerAttempt(match.id, { finalize: true });
+          helpers.toast('Tie-breaker finalized and winner advanced!');
+        } catch (err) {
+          helpers.toast(err?.message || 'Cannot finalize tie-breaker.', 'error');
+        }
+      });
+    }
 
     container.querySelectorAll('[data-score]').forEach((btn) => {
       btn.addEventListener('click', () => {
