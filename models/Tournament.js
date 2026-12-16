@@ -40,13 +40,22 @@ const matchSchema = new mongoose.Schema(
     teamB: { type: String, required: true },
     scoreA: { type: Number, default: 0 },
     scoreB: { type: Number, default: 0 },
-    status: { type: String, enum: ['scheduled', 'live', 'completed'], default: 'scheduled' },
+    status: { type: String, enum: ['scheduled', 'live', 'first_half', 'half_time', 'second_half', 'completed'], default: 'scheduled' },
     winner: { type: String, default: '' },
     turfId: { type: String, required: true },
     date: { type: String, required: true },
     hour: { type: Number, required: true },
     nextMatchId: { type: String, default: null },
     nextSlot: { type: String, default: null },
+    stateHistory: [
+      {
+        _id: false,
+        from: { type: String, required: true },
+        to: { type: String, required: true },
+        performedBy: { type: String, required: true },
+        timestamp: { type: Date, default: Date.now }
+      }
+    ],
     clock: {
       firstHalfStartedAt: { type: Date, default: null },
       halfTimePausedAt: { type: Date, default: null },

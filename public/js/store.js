@@ -1089,6 +1089,14 @@
     );
   }
 
+  function transitionMatchLifecycle(matchId, nextState) {
+    return syncApi(
+      `/api/tournament/matches/${encodeURIComponent(matchId)}/lifecycle`,
+      'PATCH',
+      { nextState }
+    );
+  }
+
   function undoMatchScore(matchId) {
     return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/score/undo`, 'POST', {});
   }
@@ -1435,6 +1443,7 @@
     checkMatchConflict,
     updateMatchSchedule,
     updateMatchScore,
+    transitionMatchLifecycle,
     undoMatchScore,
     correctMatchEvent,
     deleteMatchEvent,

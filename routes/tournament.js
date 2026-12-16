@@ -742,6 +742,58 @@ router.put('/:id/seeds', async (req, res, next) => {
   }
 });
 
+const VALID_MATCH_TRANSITIONS = {
+  scheduled: ['first_half'],
+  first_half: ['half_time'],
+  half_time: ['second_half'],
+  second_half: ['completed'],
+  live: ['half_time', 'second_half', 'completed']
+};
+
+router.patch('/matches/:id/lifecycle', async (req, res, next) => {
+  try {
+    const { nextState } = req.body;
+    const allowedStates = ['scheduled', 'first_half', 'half_time', 'second_half', 'completed'];
+    if (!nextState || !allowedStates.includes(nextState)) {
+      return res.status(400).json({ error: 'Invalid nextState.' });
+    }
+
+    const tournament = await Tournament.findOne({});
+    const match = tournament?.matches.find((m) => m.id === req.params.id);
+    if (!match) return res.status(404).json({ error: 'Match not found' });
+
+    if (match.status === nextState) {
+      return res.status(409).json({ error: `Match is already in ${nextState} state.` });
+    }
+
+    const allowedNext = VALID_MATCH_TRANSITIONS[match.status] || [];
+    if (!allowedNext.includes(nextState)) {
+      return res.status(400).json({
+        error: `Invalid transition from "${match.status}" to "${nextState}".`
+      });
+    }
+
+    if (nextState === 'first_half' && (!match.teamA || !match.teamB || !match.turfId || !match.date)) {
+      return res.status(400).json({ error: 'Cannot kick off match: missing team, turf, or date.' });
+    }
+
+    match.stateHistory = match.stateHistory || [];
+    match.stateHistory.push({
+      from: match.status,
+      to: nextState,
+      performedBy: req.user?.email || 'admin',
+      timestamp: new Date()
+    });
+    match.status = nextState;
+
+    await tournament.save();
+    const state = await getHydratedState();
+    res.json({ match, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
 function recalculateMatchScoreFromEvents(match) {
   const scoreDeltaByEvent = {
     goal: 1,

@@ -127,6 +127,29 @@
             }
           </div>
 
+          <div class="card" style="background:var(--bg-elevated); margin-bottom:16px; padding:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+              <div style="font-weight:700;">Match Lifecycle State Machine</div>
+              <span class="badge ${match.status === 'completed' ? 'badge-offpeak' : match.status === 'scheduled' ? 'badge-booked' : 'badge-live'}">${S.escapeHTML(match.status.replace('_', ' ').toUpperCase())}</span>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+              ${match.status === 'scheduled' ? '<button type="button" class="btn btn-primary btn-sm" data-lifecycle-next="first_half" ' + (!isReady ? 'disabled' : '') + '>Kick Off (First Half)</button>' : ''}
+              ${match.status === 'first_half' || match.status === 'live' ? '<button type="button" class="btn btn-ghost btn-sm" data-lifecycle-next="half_time">Half-Time</button>' : ''}
+              ${match.status === 'half_time' ? '<button type="button" class="btn btn-primary btn-sm" data-lifecycle-next="second_half">Resume Second Half</button>' : ''}
+              ${match.status === 'second_half' ? '<button type="button" class="btn btn-violet btn-sm" data-lifecycle-next="completed">Complete Match</button>' : ''}
+              ${match.status === 'completed' ? '<span class="text-sm muted">Match completed.</span>' : ''}
+            </div>
+            ${
+              (match.stateHistory || []).length
+                ? `<div class="text-sm muted" style="display:flex; flex-direction:column; gap:2px;">
+                    ${match.stateHistory
+                      .map((h) => `<span>${S.escapeHTML(h.from)} → ${S.escapeHTML(h.to)} (${new Date(h.timestamp).toLocaleTimeString()})</span>`)
+                      .join('')}
+                  </div>`
+                : ''
+            }
+          </div>
+
           ${
             match.scoreA === match.scoreB && isReady
               ? `<div class="card" style="background:var(--bg-elevated); margin-bottom:16px; padding:12px;">
@@ -290,6 +313,17 @@
     container.querySelector('#adminMatchSelect').addEventListener('change', (e) => {
       activeMatchId = e.target.value;
       helpers.rerender();
+    });
+
+    container.querySelectorAll('[data-lifecycle-next]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await S.transitionMatchLifecycle(match.id, btn.dataset.lifecycleNext);
+          helpers.toast(`Match transitioned to ${btn.dataset.lifecycleNext.replace('_', ' ')}.`);
+        } catch (err) {
+          helpers.toast(err?.message || 'Invalid state transition.', 'error');
+        }
+      });
     });
 
     const undoScoreBtn = container.querySelector('#undoScoreBtn');
