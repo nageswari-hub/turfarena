@@ -1123,6 +1123,26 @@
     return !!auth;
   }
 
+  async function requestProfile(changes) {
+    const token = state.auth?.token;
+    if (!token) throw new Error('Sign in to edit your profile.');
+    const res = await fetch('/api/players/me', {
+      method: changes ? 'PUT' : 'GET',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(changes)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Profile request failed.');
+    if (token !== state.auth?.token) throw new Error('Session changed. Reopen your profile.');
+    if (changes) {
+      state.auth.user.name = data.name;
+      state.playerProfile.name = data.name;
+      saveAuth(state.auth);
+      notify();
+    }
+    return data;
+  }
+
   function getAuthHeaders() {
     if (state.auth?.token) {
       return { 'Authorization': `Bearer ${state.auth.token}`, 'Content-Type': 'application/json' };
@@ -1184,6 +1204,7 @@
     resetDemo,
     registerUser,
     loginUser,
+    requestProfile,
     logoutUser,
     restoreSession,
     getAuthHeaders

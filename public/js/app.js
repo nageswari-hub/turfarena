@@ -255,9 +255,79 @@
   }
 
   function closeModal() {
+    if (modalBackdrop.classList.contains('profile-open')) {
+      modalBackdrop.classList.remove('profile-open');
+      userBadge.focus();
+    }
     modalBackdrop.classList.add('hidden');
     modalCard.innerHTML = '';
   }
+
+  async function openProfile() {
+    if (!S.getState().auth?.token) return loginBtn.click();
+    openModal(`
+      <div role="dialog" aria-labelledby="profileTitle">
+        <div class="modal-header">
+          <h3 id="profileTitle">Player profile</h3>
+          <button class="btn btn-ghost btn-sm" id="closeModalBtn">Close</button>
+        </div>
+        <form id="profileForm">
+          <label class="field">Full name<input class="input" name="name" autocomplete="name" maxlength="100" required></label>
+          <label class="field">Phone<input class="input" name="phone" type="tel" autocomplete="tel" placeholder="+91 98765 43210"></label>
+          <label class="field">Preferred sport<input class="input" name="preferredSport" maxlength="50" placeholder="Football"></label>
+          <label class="field">Playing position<input class="input" name="playingPosition" maxlength="50" placeholder="Midfielder"></label>
+          <button class="btn btn-primary" type="submit">Loading…</button>
+        </form>
+      </div>`);
+    modalBackdrop.classList.add('profile-open');
+    const form = modalCard.querySelector('form');
+    const submit = form.querySelector('button');
+    const setBusy = busy => {
+      for (const field of form.elements) field.disabled = busy;
+    };
+    setBusy(true);
+    modalCard.querySelector('#closeModalBtn').focus();
+    try {
+      const profile = await S.requestProfile();
+      if (!form.isConnected) return;
+      for (const input of form.querySelectorAll('input')) input.value = profile[input.name] || '';
+      setBusy(false);
+      submit.textContent = 'Save changes';
+      form.elements.namedItem('name').focus();
+    } catch (err) {
+      if (form.isConnected) {
+        closeModal();
+        toast(err.message, 'danger');
+      }
+      return;
+    }
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const changes = Object.fromEntries(new FormData(form));
+      setBusy(true);
+      submit.textContent = 'Saving…';
+      try {
+        await S.requestProfile(changes);
+        if (form.isConnected) closeModal();
+        toast('Profile saved.');
+      } catch (err) {
+        toast(err.message, 'danger');
+        setBusy(false);
+        submit.textContent = 'Save changes';
+      }
+    });
+  }
+
+  userBadge.addEventListener('click', openProfile);
+  userBadge.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      openProfile();
+    }
+  });
+  modalCard.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && modalBackdrop.classList.contains('profile-open')) closeModal();
+  });
 
   modalBackdrop.addEventListener('click', (e) => {
     if (e.target === modalBackdrop) closeModal();
