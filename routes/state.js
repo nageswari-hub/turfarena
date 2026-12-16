@@ -42,6 +42,20 @@ router.get('/turfs', async (req, res, next) => {
   }
 });
 
+router.get('/turfs/:id', async (req, res, next) => {
+  const { id } = req.params;
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id)) {
+    return res.status(400).json({ error: 'Invalid turf ID.' });
+  }
+  try {
+    const turf = await Turf.findOne({ id, archived: { $ne: true } }, '-_id -__v');
+    if (!turf) return res.status(404).json({ error: 'Venue not found.' });
+    res.json({ ...turf.toObject(), sport: turf.size });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/state', async (req, res, next) => {
   try {
     const state = await getHydratedState();
