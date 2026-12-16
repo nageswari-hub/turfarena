@@ -184,7 +184,10 @@
                   </select>
                 </div>
                 <div class="field">
-                  <label>Player / Detail</label>
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <label>Player / Detail</label>
+                    <span id="evDetailCounter" class="text-sm muted">0/120</span>
+                  </div>
                   <input class="input" id="evDetail" placeholder="e.g., Arjun Kapoor (Top corner)" />
                   <div id="evDetailError" class="text-sm" style="display:none; color:var(--danger,#f87171);"></div>
                 </div>
@@ -297,10 +300,21 @@
 
     const evForm = container.querySelector('#eventForm');
     if (evForm) {
+      const detailInput = container.querySelector('#evDetail');
+      const detailCounter = container.querySelector('#evDetailCounter');
+      const detailError = container.querySelector('#evDetailError');
+      const MAX_EVENT_DETAIL_LEN = 120;
+
+      if (detailInput && detailCounter) {
+        detailInput.addEventListener('input', () => {
+          const len = detailInput.value.length;
+          detailCounter.textContent = `${len}/${MAX_EVENT_DETAIL_LEN}`;
+          detailCounter.style.color = len > MAX_EVENT_DETAIL_LEN ? 'var(--danger,#f87171)' : '';
+        });
+      }
+
       evForm.addEventListener('submit', (e) => {
         e.preventDefault();
-        const detailInput = container.querySelector('#evDetail');
-        const detailError = container.querySelector('#evDetailError');
         const detail = detailInput ? detailInput.value.trim() : '';
 
         if (!detail) {
@@ -310,6 +324,15 @@
           }
           if (detailInput) detailInput.focus();
           helpers.toast('Please enter an event description.');
+          return;
+        }
+        if (detail.length > MAX_EVENT_DETAIL_LEN) {
+          if (detailError) {
+            detailError.textContent = `Event description must be ${MAX_EVENT_DETAIL_LEN} characters or fewer.`;
+            detailError.style.display = 'block';
+          }
+          if (detailInput) detailInput.focus();
+          helpers.toast(`Event description cannot exceed ${MAX_EVENT_DETAIL_LEN} characters.`);
           return;
         }
         if (detailError) {
