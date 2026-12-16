@@ -1089,6 +1089,22 @@
     );
   }
 
+  function correctMatchEvent(matchId, eventId, payload) {
+    return syncApi(
+      `/api/tournament/matches/${encodeURIComponent(matchId)}/events/${encodeURIComponent(eventId)}`,
+      'PATCH',
+      payload
+    );
+  }
+
+  function deleteMatchEvent(matchId, eventId, reason) {
+    return syncApi(
+      `/api/tournament/matches/${encodeURIComponent(matchId)}/events/${encodeURIComponent(eventId)}`,
+      'DELETE',
+      { reason }
+    );
+  }
+
   function recordTieBreakerAttempt(matchId, payload) {
     return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/tiebreaker`, 'POST', payload);
   }
@@ -1415,6 +1431,8 @@
     checkMatchConflict,
     updateMatchSchedule,
     updateMatchScore,
+    correctMatchEvent,
+    deleteMatchEvent,
     recordTieBreakerAttempt,
     requestBulkSlots,
     decideBulkSlotRequest,

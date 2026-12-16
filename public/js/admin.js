@@ -249,6 +249,14 @@
                       <div class="event-item">
                         <span><strong>${ev.minute}'</strong> ${S.escapeHTML(ev.type)} — ${S.escapeHTML(ev.detail)}</span>
                         <span class="badge badge-tournament">${S.escapeHTML(ev.team)}</span>
+                        ${
+                          ev._id && !ev.deleted && !isCompleted
+                            ? `<button type="button" class="btn btn-ghost btn-sm" data-edit-event="${S.escapeHTML(ev._id)}">Edit</button>
+                               <button type="button" class="btn btn-danger btn-sm" data-delete-event="${S.escapeHTML(ev._id)}">Delete</button>`
+                            : ev.deleted
+                              ? '<span class="badge badge-live">DELETED</span>'
+                              : ''
+                        }
                       </div>
                     `
                         )
@@ -267,6 +275,36 @@
     container.querySelector('#adminMatchSelect').addEventListener('change', (e) => {
       activeMatchId = e.target.value;
       helpers.rerender();
+    });
+
+    container.querySelectorAll('[data-edit-event]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const reason = window.prompt('Enter correction reason:');
+        if (!reason || !reason.trim()) return;
+        const newMinute = window.prompt('Enter corrected minute (leave blank to keep current):');
+        try {
+          const payload = { reason: reason.trim() };
+          if (newMinute && Number.isFinite(Number(newMinute))) payload.minute = Number(newMinute);
+          await S.correctMatchEvent(match.id, btn.dataset.editEvent, payload);
+          helpers.toast('Match event corrected!');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to correct event.', 'error');
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-delete-event]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!window.confirm('Delete this match event?')) return;
+        const reason = window.prompt('Enter deletion reason:');
+        if (!reason || !reason.trim()) return;
+        try {
+          await S.deleteMatchEvent(match.id, btn.dataset.deleteEvent, reason.trim());
+          helpers.toast('Match event deleted and score recalculated.');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to delete event.', 'error');
+        }
+      });
     });
 
     container.querySelectorAll('[data-tb]').forEach((btn) => {

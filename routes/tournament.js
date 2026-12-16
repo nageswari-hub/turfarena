@@ -652,6 +652,81 @@ router.put('/:id/seeds', async (req, res, next) => {
   }
 });
 
+function recalculateMatchScoreFromEvents(match) {
+  const scoreDeltaByEvent = {
+    goal: 1,
+    Goal: 1,
+    'Penalty Goal': 1,
+    '+1 Run': 1,
+    '+4 Runs': 4,
+    '+6 Runs': 6
+  };
+  let scoreA = 0;
+  let scoreB = 0;
+  for (const ev of match.events || []) {
+    if (ev.deleted) continue;
+    const delta = scoreDeltaByEvent[ev.type] || 0;
+    if (delta > 0) {
+      if (ev.team === match.teamA) scoreA += delta;
+      if (ev.team === match.teamB) scoreB += delta;
+    }
+  }
+  match.scoreA = scoreA;
+  match.scoreB = scoreB;
+}
+
+router.patch('/matches/:id/events/:eventId', async (req, res, next) => {
+  try {
+    const { minute, team, type, playerId, outgoingPlayerId, incomingPlayerId, detail, reason } = req.body;
+    if (!reason || !String(reason).trim()) {
+      return res.status(400).json({ error: 'A correction reason is required.' });
+    }
+
+    const tournament = await Tournament.findOne({});
+    const match = tournament?.matches.find((m) => m.id === req.params.id);
+    if (!match) return res.status(404).json({ error: 'Match not found' });
+    if (match.status === 'completed') {
+      return res.status(400).json({ error: 'Cannot correct events on a completed match.' });
+    }
+
+    const ev = match.events.id(req.params.eventId);
+    if (!ev) return res.status(404).json({ error: 'Match event not found.' });
+    if (ev.deleted) return res.status(409).json({ error: 'Cannot correct a deleted event.' });
+
+    ev.correctionHistory = ev.correctionHistory || [];
+    ev.correctionHistory.push({
+      originalEvent: {
+        minute: ev.minute,
+        team: ev.team,
+        type: ev.type,
+        playerId: ev.playerId,
+        outgoingPlayerId: ev.outgoingPlayerId,
+        incomingPlayerId: ev.incomingPlayerId,
+        detail: ev.detail
+      },
+      correctedBy: req.user?.email || 'admin',
+      reason: String(reason).trim(),
+      timestamp: new Date()
+    });
+
+    if (minute !== undefined) ev.minute = Number(minute);
+    if (team !== undefined) ev.team = team;
+    if (type !== undefined) ev.type = type;
+    if (playerId !== undefined) ev.playerId = String(playerId);
+    if (outgoingPlayerId !== undefined) ev.outgoingPlayerId = String(outgoingPlayerId);
+    if (incomingPlayerId !== undefined) ev.incomingPlayerId = String(incomingPlayerId);
+    if (detail !== undefined) ev.detail = String(detail);
+
+    recalculateMatchScoreFromEvents(match);
+    await tournament.save();
+
+    const state = await getHydratedState();
+    res.json({ match, event: ev, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/bulk-slot-requests', async (req, res, next) => {
   try {
     const { turfId, slots, note } = req.body;
@@ -810,6 +885,39 @@ router.patch('/matches/:id/schedule', async (req, res, next) => {
     if (turfId) match.turfId = turfId;
     if (date) match.date = date;
     if (hour !== undefined) match.hour = Number(hour);
+    await tournament.save();
+
+    const state = await getHydratedState();
+    res.json({ match, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/matches/:id/events/:eventId', async (req, res, next) => {
+  try {
+    const reason = req.body?.reason || req.query?.reason;
+    if (!reason || !String(reason).trim()) {
+      return res.status(400).json({ error: 'A deletion reason is required.' });
+    }
+
+    const tournament = await Tournament.findOne({});
+    const match = tournament?.matches.find((m) => m.id === req.params.id);
+    if (!match) return res.status(404).json({ error: 'Match not found' });
+    if (match.status === 'completed') {
+      return res.status(400).json({ error: 'Cannot delete events on a completed match.' });
+    }
+
+    const ev = match.events.id(req.params.eventId);
+    if (!ev) return res.status(404).json({ error: 'Match event not found.' });
+    if (ev.deleted) return res.status(409).json({ error: 'Event has already been deleted.' });
+
+    ev.deleted = true;
+    ev.deletedBy = req.user?.email || 'admin';
+    ev.deletedAt = new Date();
+    ev.deleteReason = String(reason).trim();
+
+    recalculateMatchScoreFromEvents(match);
     await tournament.save();
 
     const state = await getHydratedState();
