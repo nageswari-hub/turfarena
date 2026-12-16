@@ -176,14 +176,28 @@ router.delete('/turfs/:id', async (req, res, next) => {
 
 router.put('/turfs/:id/pricing', async (req, res, next) => {
   try {
-    const { offPeakRate, peakRate, peakStart, peakEnd } = req.body;
+    const offPeak = Number(req.body.offPeakRate);
+    const peak = Number(req.body.peakRate);
+    const start = Number(req.body.peakStart);
+    const end = Number(req.body.peakEnd);
+
+    if (!Number.isFinite(offPeak) || offPeak <= 0 || !Number.isFinite(peak) || peak <= 0) {
+      return res.status(400).json({ error: 'Off-peak and peak rates must be greater than 0' });
+    }
+    if (peak < offPeak) {
+      return res.status(400).json({ error: 'Peak rate must be greater than or equal to off-peak rate' });
+    }
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > 23 || start > end) {
+      return res.status(400).json({ error: 'Peak hours must be integers in 0–23 with start <= end' });
+    }
+
     const turf = await Turf.findOneAndUpdate(
-      { id: req.params.id },
+      { id: req.params.id, archived: { $ne: true } },
       {
-        offPeakRate: Number(offPeakRate),
-        peakRate: Number(peakRate),
-        peakStart: Number(peakStart),
-        peakEnd: Number(peakEnd)
+        offPeakRate: offPeak,
+        peakRate: peak,
+        peakStart: start,
+        peakEnd: end
       },
       { new: true }
     );

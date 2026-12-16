@@ -260,22 +260,24 @@
         <form id="pricingForm" class="field-row">
           <div class="field">
             <label>Off-Peak Rate (₹/hr)</label>
-            <input class="input" type="number" min="200" step="100" id="offPeakRateInput" value="${turf.offPeakRate}" />
+            <input class="input" type="number" id="offPeakRateInput" value="${turf.offPeakRate}" />
           </div>
           <div class="field">
             <label>Peak Rate (₹/hr)</label>
-            <input class="input" type="number" min="200" step="100" id="peakRateInput" value="${turf.peakRate}" />
+            <input class="input" type="number" id="peakRateInput" value="${turf.peakRate}" />
           </div>
           <div class="field">
-            <label>Peak Start Hour (6–23)</label>
-            <input class="input" type="number" min="6" max="23" id="peakStartInput" value="${turf.peakStart}" />
+            <label>Peak Start Hour (0–23)</label>
+            <input class="input" type="number" id="peakStartInput" value="${turf.peakStart}" />
           </div>
           <div class="field">
-            <label>Peak End Hour (6–23)</label>
-            <input class="input" type="number" min="6" max="23" id="peakEndInput" value="${turf.peakEnd}" />
+            <label>Peak End Hour (0–23)</label>
+            <input class="input" type="number" id="peakEndInput" value="${turf.peakEnd}" />
           </div>
           <button type="submit" class="btn btn-amber">Save Pricing Rules</button>
         </form>
+        <div id="pricingError" class="text-sm" style="color:var(--rose); margin-top:8px; display:none;"></div>
+        <div id="pricingPreview" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:12px;"></div>
       </div>
 
       <div class="card">
@@ -299,15 +301,62 @@
       openManagePitchesModal(helpers);
     });
 
+    const renderPricingPreview = () => {
+      const off = Number(container.querySelector('#offPeakRateInput').value);
+      const pk = Number(container.querySelector('#peakRateInput').value);
+      const st = Number(container.querySelector('#peakStartInput').value);
+      const en = Number(container.querySelector('#peakEndInput').value);
+      const errEl = container.querySelector('#pricingError');
+      const prevEl = container.querySelector('#pricingPreview');
+
+      let errMsg = '';
+      if (!Number.isFinite(off) || off <= 0 || !Number.isFinite(pk) || pk <= 0) {
+        errMsg = 'Rates must be positive numbers (> 0).';
+      } else if (pk < off) {
+        errMsg = 'Peak rate must be >= off-peak rate.';
+      } else if (!Number.isInteger(st) || !Number.isInteger(en) || st < 0 || en > 23 || st > en) {
+        errMsg = 'Peak hours must be integers in 0–23 with start <= end.';
+      }
+
+      if (errMsg) {
+        errEl.textContent = errMsg;
+        errEl.style.display = 'block';
+        prevEl.innerHTML = '';
+        return false;
+      }
+
+      errEl.style.display = 'none';
+      prevEl.innerHTML = hours
+        .map((h) => {
+          const isPk = h >= st && h <= en;
+          return `<span class="badge ${isPk ? 'badge-peak' : 'badge-offpeak'}">${String(h).padStart(2, '0')}h: ${S.formatINR(isPk ? pk : off)}</span>`;
+        })
+        .join('');
+      return true;
+    };
+
+    ['#offPeakRateInput', '#peakRateInput', '#peakStartInput', '#peakEndInput'].forEach((sel) => {
+      container.querySelector(sel).addEventListener('input', renderPricingPreview);
+    });
+    renderPricingPreview();
+
     container.querySelector('#pricingForm').addEventListener('submit', (e) => {
       e.preventDefault();
-      S.updateTurfPricing(turf.id, {
-        offPeakRate: container.querySelector('#offPeakRateInput').value,
-        peakRate: container.querySelector('#peakRateInput').value,
-        peakStart: container.querySelector('#peakStartInput').value,
-        peakEnd: container.querySelector('#peakEndInput').value
-      });
-      helpers.toast(`Updated peak/off-peak rates for ${turf.name}`);
+      if (!renderPricingPreview()) {
+        helpers.toast('Fix pricing validation errors before saving.', 'danger');
+        return;
+      }
+      try {
+        S.updateTurfPricing(turf.id, {
+          offPeakRate: container.querySelector('#offPeakRateInput').value,
+          peakRate: container.querySelector('#peakRateInput').value,
+          peakStart: container.querySelector('#peakStartInput').value,
+          peakEnd: container.querySelector('#peakEndInput').value
+        });
+        helpers.toast(`Updated peak/off-peak rates for ${turf.name}`);
+      } catch (err) {
+        helpers.toast(err.message, 'danger');
+      }
     });
 
     container.querySelectorAll('[data-owner-slot]').forEach((btn) => {
