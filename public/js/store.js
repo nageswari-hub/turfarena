@@ -1093,6 +1093,10 @@
     );
   }
 
+  function undoMatchScore(matchId) {
+    return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/score/undo`, 'POST', {});
+  }
+
   function updateMatchScore(matchId, side, delta) {
     const m = state.tournament.matches.find((item) => item.id === matchId);
     if (!m || m.status === 'completed') return null;
@@ -1399,6 +1403,7 @@
     updateTeamApproval,
     updateTeamSeeds,
     updateMatchScore,
+    undoMatchScore,
     setMatchStatus,
     addMatchEvent,
     finalizeMatch,
