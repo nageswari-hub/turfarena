@@ -1,4 +1,12 @@
+**Modifications needed** (do not blindly click *Accept Both*):
+- **Conflict 1:** Keep **Current** (`const crypto = require('crypto');` — `main` had a stray ```` ```js ```` line at the top).
+- **Conflict 2:** **Accept Both** (keeps `generateUniqueSplitToken` + `SPLIT_EXPIRY_MINUTES` / `REMINDER_COOLDOWN_MINUTES`).
+- **Conflict 3:** Merge **Incoming** (`main`'s `Booking.db.transaction`, `SlotHold`, `Team`, `verifiedPayment`, and `split-allocations`) with **Current** (`splitToken` + `splitLink: \`/pay/${splitToken}\`` per split booking).
+
+Here is the complete resolved `routes/bookings.js`:
+
 ```js
+const crypto = require('crypto');
 const express = require('express');
 const Turf = require('../models/Turf');
 const Booking = require('../models/Booking');
@@ -13,6 +21,15 @@ const router = express.Router();
 
 const SPLIT_EXPIRY_MINUTES = Math.max(1, Number(process.env.SPLIT_EXPIRY_MINUTES) || 60);
 const REMINDER_COOLDOWN_MINUTES = Math.max(1, Number(process.env.REMINDER_COOLDOWN_MINUTES) || 30);
+
+async function generateUniqueSplitToken(maxAttempts = 5) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const token = crypto.randomBytes(16).toString('hex');
+    const existing = await Booking.exists({ splitToken: token });
+    if (!existing) return token;
+  }
+  throw new Error('Failed to generate a unique split payment token');
+}
 
 async function expireOverdueSplitBookings(now = new Date()) {
   const result = await Booking.updateMany(
@@ -175,11 +192,17 @@ router.post('/', selectedSlots, async (req, res, next) => {
     const defaultTeam = user.teamName || user.name;
     const groupCode = holdId;
     const bookingRef = 'BK-' + groupCode;
+    const isSplit = paymentMode === 'split';
+    const splitTokens = isSplit
+      ? await Promise.all(quote.items.map(() => generateUniqueSplitToken()))
+      : [];
+
     const documents = quote.items.map((slot, idx) => {
       const { totalPayable: price, isPeak: peak } = slot;
-      const shares = paymentMode === 'split' ? splitShares : 1;
+      const shares = isSplit ? splitShares : 1;
       const perShare = Math.round(price / shares);
       const cap = user.name;
+      const splitToken = isSplit ? splitTokens[idx] : undefined;
 
       const teammates = [];
       for (let i = 0; i < shares; i++) {
@@ -195,7 +218,7 @@ router.post('/', selectedSlots, async (req, res, next) => {
         bookingRef,
         playerId: user._id,
         dailyPosition: positions[idx],
-        ...(paymentMode === 'full' && idx === 0 && { paymentRef: req.verifiedPayment.transactionRef }),
+        ...(!isSplit && idx === 0 && { paymentRef: req.verifiedPayment.transactionRef }),
         turfId,
         date,
         hour: Number(slot.hour),
@@ -203,11 +226,11 @@ router.post('/', selectedSlots, async (req, res, next) => {
         captainName: cap,
         amount: price,
         isPeak: peak,
-        paymentMode: paymentMode === 'split' ? 'split' : 'full',
-        status: paymentMode === 'split' ? 'split_pending' : 'confirmed',
+        paymentMode: isSplit ? 'split' : 'full',
+        status: isSplit ? 'split_pending' : 'confirmed',
         splitTotalShares: shares,
         splitPaidShares: 1,
-        splitLink: paymentMode === 'split' ? `https://turfarena.app/pay/TA-${groupCode}` : '',
+        ...(isSplit ? { splitToken, splitLink: `/pay/${splitToken}` } : { splitLink: '' }),
         teammates
       };
     });

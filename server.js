@@ -11,6 +11,7 @@ const bookingRoutes = require('./routes/bookings');
 const ownerRoutes = require('./routes/owner');
 const tournamentRoutes = require('./routes/tournament');
 const authRoutes = require('./routes/auth');
+const payRoutes = require('./routes/pay');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -21,6 +22,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 app.use('/api', stateRoutes);
 app.use('/api/auth', authRoutes);
+app.use('/api/pay', payRoutes);
 app.use('/api/players', authMiddleware, require('./routes/players'));
 app.use('/api/bookings', authMiddleware, bookingRoutes);
 app.use('/api/teams', authMiddleware, require('./routes/teams'));

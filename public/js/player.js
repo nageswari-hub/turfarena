@@ -974,6 +974,16 @@
       )
       .join('');
 
+    const rawLink = b.splitToken ? `/pay/${b.splitToken}` : b.splitLink || '';
+    const publicUrl = rawLink
+      ? rawLink.startsWith('http')
+        ? rawLink
+        : `${window.location.origin}${rawLink.startsWith('/') ? '' : '/'}${rawLink}`
+      : '';
+    const shareMessage = publicUrl
+      ? `Hey team! Please pay your share for our TurfArena booking (${b.id}) at ${turf.name} on ${b.date} at ${S.formatHour(b.hour)}.\nPay here: ${publicUrl}`
+      : '';
+
     helpers.openModal(`
       <div class="modal-header">
         <div>
@@ -983,9 +993,15 @@
         <button class="btn btn-ghost btn-sm" id="closeModalBtn">Close</button>
       </div>
       <div style="display:flex; flex-direction:column; gap:12px;">
-        <div style="display:flex; gap:8px;">
-          <input class="input" style="flex:1;" readonly value="${S.escapeHTML(b.splitLink)}" id="splitUrlInput" />
-          <button class="btn btn-ghost" id="copySplitLinkBtn">Copy Link</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <input class="input" style="flex:1; min-width:200px;" readonly value="${S.escapeHTML(publicUrl)}" id="splitUrlInput" aria-label="Public split-payment URL" />
+          <button class="btn btn-ghost" id="copySplitLinkBtn" ${publicUrl ? '' : 'disabled'}>Copy Link</button>
+          <button class="btn btn-primary" id="shareWhatsAppBtn" ${publicUrl ? '' : 'disabled'}>Share on WhatsApp</button>
+        </div>
+        <div id="splitLinkFeedback" class="text-sm" style="display:none;"></div>
+        <div style="background:rgba(255,255,255,0.03); border:1px solid var(--border); border-radius:8px; padding:10px;">
+          <div class="text-sm muted" style="margin-bottom:4px;">WhatsApp Share Message Preview</div>
+          <div id="shareMessagePreview" class="text-sm" style="white-space:pre-wrap; word-break:break-word;">${S.escapeHTML(shareMessage || 'Payment link unavailable for this booking.')}</div>
         </div>
         <div>
           <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:6px;">
@@ -1000,11 +1016,43 @@
       </div>
     `);
 
-    document.getElementById('copySplitLinkBtn').addEventListener('click', () => {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(b.splitLink).catch(() => {});
+    const feedbackEl = document.getElementById('splitLinkFeedback');
+    function showSplitFeedback(msg, isError = false) {
+      if (feedbackEl) {
+        feedbackEl.textContent = msg;
+        feedbackEl.style.display = 'block';
+        feedbackEl.style.color = isError ? 'var(--danger, #f87171)' : 'var(--primary, #10b981)';
       }
-      helpers.toast('Split-payment link copied to clipboard!');
+      helpers.toast(msg);
+    }
+
+    document.getElementById('copySplitLinkBtn').addEventListener('click', async () => {
+      if (!publicUrl) {
+        showSplitFeedback('No payment link available to copy.', true);
+        return;
+      }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(publicUrl);
+        } else {
+          const input = document.getElementById('splitUrlInput');
+          input.select();
+          document.execCommand('copy');
+        }
+        showSplitFeedback('Split-payment link copied to clipboard!');
+      } catch (_err) {
+        showSplitFeedback('Could not copy link. Please copy it manually.', true);
+      }
+    });
+
+    document.getElementById('shareWhatsAppBtn').addEventListener('click', () => {
+      if (!publicUrl) {
+        showSplitFeedback('No payment link available to share.', true);
+        return;
+      }
+      const waUrl = `https://wa.me/?text=${encodeURIComponent(shareMessage)}`;
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
+      showSplitFeedback('Opening WhatsApp share...');
     });
 
     document.querySelectorAll('[data-pay-share]').forEach((btn) => {
