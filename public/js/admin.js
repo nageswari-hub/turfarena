@@ -172,6 +172,28 @@
               : ''
           }
 
+          <div class="card" style="background:var(--bg-elevated); margin-bottom:16px; padding:12px;">
+            <div style="font-weight:700; margin-bottom:8px;">Match Slot &amp; Turf Conflict Checker</div>
+            <div class="field-row" style="align-items:flex-end;">
+              <div class="field" style="flex:2;">
+                <label>Turf</label>
+                <select class="select" id="slotTurfSelect" ${isCompleted ? 'disabled' : ''}>
+                  ${state.turfs.map((t) => `<option value="${t.id}" ${t.id === match.turfId ? 'selected' : ''}>${S.escapeHTML(t.name)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="field" style="flex:1;">
+                <label>Date</label>
+                <input class="input" type="date" id="slotDateInput" value="${S.escapeHTML(match.date)}" ${isCompleted ? 'disabled' : ''} />
+              </div>
+              <div class="field" style="flex:1;">
+                <label>Hour (0-23)</label>
+                <input class="input" type="number" min="0" max="23" id="slotHourInput" value="${match.hour}" ${isCompleted ? 'disabled' : ''} />
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="saveSlotBtn" ${isCompleted ? 'disabled' : ''}>Save Schedule</button>
+            </div>
+            <div id="slotConflictBanner" class="text-sm" style="margin-top:8px;"></div>
+          </div>
+
           <div class="grid-2">
             <div class="card" style="background:var(--bg-elevated);">
               <h3 class="card-title" style="margin-bottom:10px;">Log Match Event</h3>
@@ -267,6 +289,50 @@
           helpers.toast('Tie-breaker finalized and winner advanced!');
         } catch (err) {
           helpers.toast(err?.message || 'Cannot finalize tie-breaker.', 'error');
+        }
+      });
+    }
+
+    const slotTurf = container.querySelector('#slotTurfSelect');
+    const slotDate = container.querySelector('#slotDateInput');
+    const slotHour = container.querySelector('#slotHourInput');
+    const saveSlotBtn = container.querySelector('#saveSlotBtn');
+    const conflictBanner = container.querySelector('#slotConflictBanner');
+
+    async function runConflictCheck() {
+      if (!slotTurf || !slotDate || !slotHour || !saveSlotBtn || !conflictBanner) return;
+      try {
+        const res = await S.checkMatchConflict({
+          turfId: slotTurf.value,
+          date: slotDate.value,
+          hour: Number(slotHour.value),
+          excludeMatchId: match.id
+        });
+        if (res?.conflict) {
+          conflictBanner.innerHTML = `<span class="badge badge-live">${S.escapeHTML(res.message)}</span>`;
+          saveSlotBtn.disabled = true;
+        } else {
+          conflictBanner.innerHTML = '<span class="badge badge-offpeak">Slot Available</span>';
+          saveSlotBtn.disabled = isCompleted;
+        }
+      } catch (err) {
+        conflictBanner.innerHTML = `<span class="badge badge-live">${S.escapeHTML(err?.message || 'Unable to verify slot.')}</span>`;
+        saveSlotBtn.disabled = true;
+      }
+    }
+
+    if (slotTurf && slotDate && slotHour && saveSlotBtn) {
+      [slotTurf, slotDate, slotHour].forEach((el) => el.addEventListener('change', runConflictCheck));
+      saveSlotBtn.addEventListener('click', async () => {
+        try {
+          await S.updateMatchSchedule(match.id, {
+            turfId: slotTurf.value,
+            date: slotDate.value,
+            hour: Number(slotHour.value)
+          });
+          helpers.toast('Match schedule updated!');
+        } catch (err) {
+          helpers.toast(err?.message || 'Schedule conflict detected.', 'error');
         }
       });
     }
@@ -595,6 +661,16 @@
 
     container.innerHTML = `
       <div class="card">
+        ${
+          trn.champion
+            ? `<div class="card" style="background:linear-gradient(135deg, rgba(16,185,129,0.15), rgba(139,92,246,0.15)); border:1px solid var(--accent); margin-bottom:14px; text-align:center; padding:16px;">
+                <div class="badge badge-offpeak" style="margin-bottom:6px;">TOURNAMENT CHAMPION</div>
+                <h2 style="margin:4px 0;">🏆 ${S.escapeHTML(trn.champion)}</h2>
+                <div class="text-sm muted">${S.escapeHTML(trn.name)} • Completed</div>
+              </div>`
+            : ''
+        }
+
         <div class="card-header">
           <div>
             <h2 class="card-title">Tournament Bracket Generator</h2>
@@ -679,6 +755,44 @@
       <div class="card">
         <div class="card-header">
           <div>
+            <h2 class="card-title">Bulk Slot Approval Request</h2>
+            <p class="card-sub">Request turf owner approval for multiple tournament slots at once.</p>
+          </div>
+        </div>
+        <div class="field-row" style="margin-bottom:10px;">
+          <div class="field" style="flex:2;">
+            <label>Hours (comma-separated, 0-23)</label>
+            <input class="input" id="bulkSlotHoursInput" placeholder="18, 19, 20" value="18, 19, 20" />
+          </div>
+          <div class="field" style="flex:2;">
+            <label>Note for Owner</label>
+            <input class="input" id="bulkSlotNoteInput" placeholder="Knockout stage evening slots" />
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <button type="button" class="btn btn-primary btn-sm" id="submitBulkSlotBtn">Request Owner Approval</button>
+          </div>
+        </div>
+        ${
+          (trn.bulkSlotRequests || []).length
+            ? `<div style="display:flex; flex-direction:column; gap:6px; margin-top:8px;">
+                ${trn.bulkSlotRequests
+                  .map(
+                    (r) => `
+                  <div class="text-sm" style="display:flex; justify-content:space-between; align-items:center; padding:6px 10px; background:var(--bg-elevated); border-radius:6px;">
+                    <span>${S.escapeHTML(S.getTurf(r.turfId).name.split('—')[0].trim())} • ${r.slots.map((s) => `${s.date} ${s.hour}:00`).join(', ')}</span>
+                    <span class="badge ${r.status === 'approved' ? 'badge-offpeak' : r.status === 'rejected' ? 'badge-live' : 'badge-booked'}">${S.escapeHTML(r.status.toUpperCase())}</span>
+                  </div>
+                `
+                  )
+                  .join('')}
+              </div>`
+            : '<div class="text-sm muted">No bulk slot requests submitted yet.</div>'
+        }
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
             <h2 class="card-title">Group Stage + Knockout Hybrid</h2>
             <p class="card-sub">Configure round-robin groups, track live standings, and qualify top teams into the knockout bracket.</p>
           </div>
@@ -726,6 +840,17 @@
             ? `<div style="margin-top:12px;"><strong>Qualified Teams:</strong> ${trn.hybridConfig.qualifiedTeams.map((t) => `<span class="badge badge-offpeak" style="margin-right:4px;">${S.escapeHTML(t)}</span>`).join('')}</div>`
             : ''
         }
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Live Group Standings &amp; Points Table</h2>
+            <p class="card-sub">Top 2 teams per group qualify. Updates automatically as group matches are finalized.</p>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="refreshStandingsBtn">Refresh Standings</button>
+        </div>
+        <div id="groupStandingsContainer" class="text-sm muted">Loading standings...</div>
       </div>
 
       <div class="card">
@@ -795,6 +920,34 @@
       helpers.toast(`Generated ${created.format}-team ${created.sport} bracket for ${created.name}!`);
     });
 
+    const bulkBtn = container.querySelector('#submitBulkSlotBtn');
+    if (bulkBtn) {
+      bulkBtn.addEventListener('click', async () => {
+        const hours = container
+          .querySelector('#bulkSlotHoursInput')
+          .value.split(',')
+          .map((h) => Number(h.trim()))
+          .filter((h) => Number.isInteger(h) && h >= 0 && h <= 23);
+        const date = container.querySelector('#trnDateInput').value;
+        const turfId = container.querySelector('#trnTurfSelect').value;
+        const note = container.querySelector('#bulkSlotNoteInput').value.trim();
+        if (!hours.length) {
+          helpers.toast('Enter at least one valid hour (0-23).', 'error');
+          return;
+        }
+        try {
+          await S.requestBulkSlots({
+            turfId,
+            slots: hours.map((hour) => ({ date, hour })),
+            note
+          });
+          helpers.toast('Bulk slot approval request sent to turf owner!');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to submit bulk slot request.', 'error');
+        }
+      });
+    }
+
     const genGroupBtn = container.querySelector('#genGroupStageBtn');
     if (genGroupBtn) {
       genGroupBtn.addEventListener('click', async () => {
@@ -832,6 +985,50 @@
         }
       });
     }
+
+    const standingsEl = container.querySelector('#groupStandingsContainer');
+    const loadStandings = async () => {
+      if (!standingsEl || !trn?.id) return;
+      try {
+        const res = await S.fetchGroupStandings(trn.id);
+        const groups = res?.standings || [];
+        if (!groups.length) {
+          standingsEl.innerHTML = '<div class="muted text-sm">No group-stage standings available yet.</div>';
+          return;
+        }
+        standingsEl.innerHTML = `<div class="grid-2" style="gap:12px;">${groups
+          .map(
+            (g) => `
+          <div class="card" style="background:var(--bg-elevated); padding:10px; overflow-x:auto;">
+            <div style="font-weight:700; margin-bottom:8px;">${S.escapeHTML(g.groupName)}</div>
+            <table style="width:100%; border-collapse:collapse; font-size:12px;">
+              <thead>
+                <tr style="text-align:left; border-bottom:1px solid var(--border);">
+                  <th style="padding:4px;">Team</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>Pts</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${g.rows
+                  .map(
+                    (r, idx) => `
+                  <tr style="border-bottom:1px solid var(--border); ${idx < 2 ? 'background:rgba(16,185,129,0.08);' : ''}">
+                    <td style="padding:4px; font-weight:${idx < 2 ? '700' : '400'};">${S.escapeHTML(r.team)} ${idx < 2 ? '<span class="badge badge-offpeak" style="font-size:10px;">Q</span>' : ''}</td>
+                    <td>${r.P}</td><td>${r.W}</td><td>${r.D}</td><td>${r.L}</td><td>${r.GD}</td><td><strong>${r.Pts}</strong></td>
+                  </tr>`
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>`
+          )
+          .join('')}</div>`;
+      } catch {
+        standingsEl.innerHTML = '<div class="muted text-sm">Standings will appear once group stage is active.</div>';
+      }
+    };
+    loadStandings();
+    const refreshStandingsBtn = container.querySelector('#refreshStandingsBtn');
+    if (refreshStandingsBtn) refreshStandingsBtn.addEventListener('click', loadStandings);
 
     container.querySelectorAll('[data-jump-match]').forEach((btn) => {
       btn.addEventListener('click', () => {

@@ -1,3 +1,6 @@
+Here is the complete resolved `models/Tournament.js` keeping both `bulkSlotRequests` and `hybridConfig`:
+
+```js
 const mongoose = require('mongoose');
 
 const matchEventSchema = new mongoose.Schema(
@@ -87,6 +90,10 @@ const tournamentSchema = new mongoose.Schema(
     name: { type: String, required: true },
     sport: { type: String, required: true },
     format: { type: Number, enum: [4, 8, 16], default: 8 },
+    status: { type: String, enum: ['active', 'completed'], default: 'active' },
+    champion: { type: String, default: '' },
+    completedAt: { type: Date, default: null },
+    finalMatchId: { type: String, default: null },
     turfId: { type: String, required: true },
     date: { type: String, required: true },
     rulebook: {
@@ -99,6 +106,23 @@ const tournamentSchema = new mongoose.Schema(
     },
     teams: [{ type: String }],
     registeredTeams: [registeredTeamSchema],
+    bulkSlotRequests: [
+      {
+        turfId: { type: String, required: true },
+        slots: [
+          {
+            _id: false,
+            date: { type: String, required: true },
+            hour: { type: Number, required: true, min: 0, max: 23 }
+          }
+        ],
+        status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
+        requestedBy: { type: String, default: 'admin' },
+        decidedBy: { type: String, default: null },
+        decidedAt: { type: Date, default: null },
+        note: { type: String, default: '' }
+      }
+    ],
     hybridConfig: {
       enabled: { type: Boolean, default: false },
       groupCount: { type: Number, min: 2, max: 4, default: 2 },
@@ -118,3 +142,4 @@ const tournamentSchema = new mongoose.Schema(
 );
 
 module.exports = mongoose.model('Tournament', tournamentSchema);
+```

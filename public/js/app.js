@@ -247,7 +247,10 @@
     });
   }
 
-  function openModal(html) {
+  let modalCleanup;
+  function openModal(html, onClose) {
+    modalCleanup?.();
+    modalCleanup = onClose;
     modalCard.innerHTML = html;
     modalBackdrop.classList.remove('hidden');
     const closeBtn = modalCard.querySelector('#closeModalBtn');
@@ -255,6 +258,8 @@
   }
 
   function closeModal() {
+    modalCleanup?.();
+    modalCleanup = null;
     if (modalBackdrop.classList.contains('profile-open')) {
       modalBackdrop.classList.remove('profile-open');
       userBadge.focus();
@@ -271,6 +276,7 @@
           <h3 id="profileTitle">Player profile</h3>
           <button class="btn btn-ghost btn-sm" id="closeModalBtn">Close</button>
         </div>
+        ${S.getState().auth.user.role === 'player' ? `<p class="text-sm">Player ID · <code>${S.escapeHTML(S.getState().auth.user.id)}</code></p>` : ''}
         <form id="profileForm">
           <label class="field">Full name<input class="input" name="name" autocomplete="name" maxlength="100" required></label>
           <label class="field">Phone<input class="input" name="phone" type="tel" autocomplete="tel" placeholder="+91 98765 43210"></label>

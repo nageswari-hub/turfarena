@@ -1,7 +1,5 @@
-Here is the resolved full code for `routes/tournament.js` keeping the group-stage & hybrid knockout endpoints (`feat/group-knockout`) along with `main`:
-
-```js
 const express = require('express');
+const Booking = require('../models/Booking');
 const mongoose = require('mongoose');
 const Tournament = require('../models/Tournament');
 const { getHydratedState } = require('../utils/seed');
@@ -107,7 +105,6 @@ router.post('/generate', async (req, res, next) => {
     const rawPoolCount = pool.length;
     const effectiveCount =
       rawPoolCount <= 4 ? 4 : rawPoolCount <= 8 ? 8 : 16;
-    const byeCount = Math.max(0, effectiveCount - rawPoolCount);
 
     while (pool.length < effectiveCount) {
       pool.push('BYE');
@@ -368,7 +365,6 @@ router.post('/generate', async (req, res, next) => {
       );
     }
 
-    // Auto-advance teams receiving a BYE in Round 1 without fake scores
     const matchById = new Map(matches.map((m) => [m.id, m]));
     for (const m of matches) {
       if (m.round === 1 && (m.teamA === 'BYE' || m.teamB === 'BYE')) {
@@ -651,6 +647,173 @@ router.put('/:id/seeds', async (req, res, next) => {
       .sort((a, b) => (a.seedRank ?? Number.MAX_SAFE_INTEGER) - (b.seedRank ?? Number.MAX_SAFE_INTEGER));
     const state = await getHydratedState();
     res.json({ teams: seededTeams, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/bulk-slot-requests', async (req, res, next) => {
+  try {
+    const { turfId, slots, note } = req.body;
+    if (!turfId || !Array.isArray(slots) || slots.length === 0) {
+      return res.status(400).json({ error: 'turfId and a non-empty slots array are required.' });
+    }
+
+    const normalizedSlots = slots.map((s) => ({
+      date: String(s.date || '').trim(),
+      hour: Number(s.hour)
+    }));
+    for (const s of normalizedSlots) {
+      if (!s.date || !Number.isInteger(s.hour) || s.hour < 0 || s.hour > 23) {
+        return res.status(400).json({ error: 'Each slot must have a valid date and hour (0-23).' });
+      }
+    }
+
+    const tournament = await Tournament.findOne({});
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+
+    const duplicatePending = (tournament.bulkSlotRequests || []).some(
+      (r) =>
+        r.status === 'pending' &&
+        r.turfId === turfId &&
+        r.slots.some((rs) => normalizedSlots.some((ns) => ns.date === rs.date && ns.hour === rs.hour))
+    );
+    if (duplicatePending) {
+      return res.status(409).json({ error: 'A pending bulk approval request already exists for one or more of these slots.' });
+    }
+
+    for (const s of normalizedSlots) {
+      const existingBooking = await Booking.findOne({
+        turfId,
+        date: s.date,
+        hour: s.hour,
+        status: { $ne: 'cancelled' }
+      });
+      if (existingBooking) {
+        return res.status(409).json({
+          error: `Slot ${s.date} at ${s.hour}:00 conflicts with an existing booking.`
+        });
+      }
+    }
+
+    tournament.bulkSlotRequests.push({
+      turfId,
+      slots: normalizedSlots,
+      status: 'pending',
+      requestedBy: req.user?.email || 'admin',
+      note: String(note || '')
+    });
+    await tournament.save();
+
+    const created = tournament.bulkSlotRequests[tournament.bulkSlotRequests.length - 1];
+    const state = await getHydratedState();
+    res.status(201).json({ request: created, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+async function checkTurfMatchConflict({ turfId, date, startHour, endHour, excludeMatchId }) {
+  const start = Number(startHour);
+  const end = endHour !== undefined ? Number(endHour) : start + 1;
+  if (!turfId || !date || !Number.isFinite(start) || !Number.isFinite(end)) {
+    return { error: 'turfId, date, and valid start/end hours are required.' };
+  }
+  if (start >= end) {
+    return { error: 'Start time must be before end time.' };
+  }
+
+  const tournament = await Tournament.findOne({});
+  const matches = tournament?.matches || [];
+  const conflictingMatch = matches.find((m) => {
+    if (excludeMatchId && m.id === excludeMatchId) return false;
+    if (m.turfId !== turfId || m.date !== date) return false;
+    const mStart = Number(m.hour);
+    const mEnd = mStart + 1;
+    return start < mEnd && end > mStart;
+  });
+
+  if (conflictingMatch) {
+    return {
+      conflict: true,
+      type: 'match',
+      message: `Conflict with match ${conflictingMatch.id} (${conflictingMatch.teamA} vs ${conflictingMatch.teamB}) at ${conflictingMatch.hour}:00.`,
+      conflictingItem: {
+        id: conflictingMatch.id,
+        teamA: conflictingMatch.teamA,
+        teamB: conflictingMatch.teamB,
+        date: conflictingMatch.date,
+        hour: conflictingMatch.hour
+      }
+    };
+  }
+
+  const bookings = await Booking.find({ turfId, date, status: { $ne: 'cancelled' } });
+  const conflictingBooking = bookings.find((b) => {
+    const bStart = Number(b.hour);
+    const bEnd = bStart + 1;
+    return start < bEnd && end > bStart;
+  });
+
+  if (conflictingBooking) {
+    return {
+      conflict: true,
+      type: 'booking',
+      message: `Conflict with existing turf booking (${conflictingBooking.teamName || 'Booked'}) at ${conflictingBooking.hour}:00.`,
+      conflictingItem: {
+        id: conflictingBooking.id || conflictingBooking._id,
+        teamName: conflictingBooking.teamName,
+        date: conflictingBooking.date,
+        hour: conflictingBooking.hour
+      }
+    };
+  }
+
+  return { conflict: false };
+}
+
+router.post('/matches/check-conflict', async (req, res, next) => {
+  try {
+    const { turfId, date, hour, endHour, excludeMatchId } = req.body;
+    const result = await checkTurfMatchConflict({
+      turfId,
+      date,
+      startHour: hour,
+      endHour,
+      excludeMatchId
+    });
+    if (result.error) return res.status(400).json({ error: result.error });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/matches/:id/schedule', async (req, res, next) => {
+  try {
+    const { turfId, date, hour, endHour } = req.body;
+    const tournament = await Tournament.findOne({});
+    const match = tournament?.matches.find((m) => m.id === req.params.id);
+    if (!match) return res.status(404).json({ error: 'Match not found' });
+
+    const result = await checkTurfMatchConflict({
+      turfId: turfId || match.turfId,
+      date: date || match.date,
+      startHour: hour !== undefined ? hour : match.hour,
+      endHour,
+      excludeMatchId: match.id
+    });
+
+    if (result.error) return res.status(400).json({ error: result.error });
+    if (result.conflict) return res.status(409).json(result);
+
+    if (turfId) match.turfId = turfId;
+    if (date) match.date = date;
+    if (hour !== undefined) match.hour = Number(hour);
+    await tournament.save();
+
+    const state = await getHydratedState();
+    res.json({ match, state });
   } catch (err) {
     next(err);
   }
@@ -980,5 +1143,3 @@ router.post('/matches/:id/tiebreaker', async (req, res, next) => {
 });
 
 module.exports = router;
-```
-*(When you're ready for Member 2's **M2-F04**, run `git checkout main; git pull origin main` and say `"next"`.)*
