@@ -499,7 +499,11 @@
               <div class="match-box ${m.status === 'live' ? 'live' : ''}">
                 <div class="match-head">
                   <span>Match #${m.matchNo} • ${S.formatHour(m.hour)}</span>
-                  <button class="btn btn-ghost btn-sm" style="padding:2px 7px; font-size:11px;" data-jump-match="${m.id}">Score</button>
+                  ${
+                    m.teamA === 'BYE' || m.teamB === 'BYE'
+                      ? '<span class="badge badge-offpeak" style="font-size:10px;">BYE • Auto-Advance</span>'
+                      : `<button class="btn btn-ghost btn-sm" style="padding:2px 7px; font-size:11px;" data-jump-match="${m.id}">Score</button>`
+                  }
                 </div>
                 <div class="team-line ${m.winner === m.teamA ? 'winner' : ''}">
                   <span>${S.escapeHTML(m.teamA)}</span>

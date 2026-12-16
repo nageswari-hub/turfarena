@@ -831,7 +831,7 @@
       .slice(0, count);
 
     while (pool.length < count) {
-      pool.push(`Wildcard FC ${pool.length + 1}`);
+      pool.push('BYE');
     }
 
     if (shuffle) {
@@ -1030,6 +1030,22 @@
           events: []
         }
       );
+    }
+
+    const matchById = new Map(matches.map((m) => [m.id, m]));
+    for (const m of matches) {
+      if (m.round === 1 && (m.teamA === 'BYE' || m.teamB === 'BYE')) {
+        const advancing = m.teamA === 'BYE' ? m.teamB : m.teamA;
+        if (advancing && advancing !== 'BYE') {
+          m.status = 'completed';
+          m.winner = advancing;
+          if (m.nextMatchId && matchById.has(m.nextMatchId)) {
+            const nextMatch = matchById.get(m.nextMatchId);
+            if (m.nextSlot === 'A') nextMatch.teamA = advancing;
+            if (m.nextSlot === 'B') nextMatch.teamB = advancing;
+          }
+        }
+      }
     }
 
     const defaultRulebook = String(sport || '').toLowerCase().includes('cricket')
