@@ -34,6 +34,8 @@ const matchSchema = new mongoose.Schema(
       completedAt: { type: Date, default: null },
       accumulatedSeconds: { type: Number, default: 0 }
     },
+    stage: { type: String, enum: ['group', 'knockout'], default: 'knockout' },
+    groupName: { type: String, default: null },
     events: [matchEventSchema]
   },
   { _id: false }
@@ -85,6 +87,19 @@ const tournamentSchema = new mongoose.Schema(
     },
     teams: [{ type: String }],
     registeredTeams: [registeredTeamSchema],
+    hybridConfig: {
+      enabled: { type: Boolean, default: false },
+      groupCount: { type: Number, min: 2, max: 4, default: 2 },
+      qualifyPerGroup: { type: Number, min: 1, max: 4, default: 2 },
+      groups: [
+        {
+          _id: false,
+          name: { type: String, required: true },
+          teams: [{ type: String }]
+        }
+      ],
+      qualifiedTeams: [{ type: String }]
+    },
     matches: [matchSchema]
   },
   { timestamps: true }
