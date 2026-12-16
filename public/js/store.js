@@ -727,6 +727,58 @@
     return Array.from({ length: close - open + 1 }, (_, i) => i + open);
   }
 
+  function createTurf({ name, surface, size, offPeakRate, peakRate, peakStart, peakEnd }) {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) throw new Error('Pitch name is required');
+    const offPeak = Number(offPeakRate) || 1200;
+    const peak = Math.max(offPeak, Number(peakRate) || 1800);
+    const turf = {
+      id: `turf-${Date.now().toString(36)}`,
+      name: trimmed,
+      surface: String(surface || 'FIFA Quality Turf').trim(),
+      size: String(size || '7v7 Football').trim(),
+      offPeakRate: offPeak,
+      peakRate: peak,
+      peakStart: Number(peakStart ?? 17),
+      peakEnd: Number(peakEnd ?? 22)
+    };
+    state.turfs.push(turf);
+    state.selectedTurfId = turf.id;
+    notify();
+    syncApi('/api/owner/turfs', 'POST', turf);
+    return turf;
+  }
+
+  function updateTurf(turfId, { name, surface, size }) {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) throw new Error('Pitch name is required');
+    const turf = getTurf(turfId);
+    Object.assign(turf, {
+      name: trimmed,
+      surface: String(surface || turf.surface).trim(),
+      size: String(size || turf.size).trim()
+    });
+    notify();
+    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}`, 'PUT', {
+      name: turf.name,
+      surface: turf.surface,
+      size: turf.size
+    });
+    return turf;
+  }
+
+  function archiveTurf(turfId) {
+    if (state.turfs.length <= 1) {
+      throw new Error('At least one active pitch must remain');
+    }
+    state.turfs = state.turfs.filter((t) => t.id !== turfId);
+    if (state.selectedTurfId === turfId) {
+      state.selectedTurfId = state.turfs[0].id;
+    }
+    notify();
+    syncApi(`/api/owner/turfs/${encodeURIComponent(turfId)}`, 'DELETE');
+  }
+
   function updateTurfPricing(turfId, updates) {
     const turf = getTurf(turfId);
     Object.assign(turf, {
@@ -1211,6 +1263,9 @@
     toggleSlotOverride,
     declareRainWindow,
     updateTurfPricing,
+    createTurf,
+    updateTurf,
+    archiveTurf,
     updateVenueProfile,
     getOperatingHours,
     updateRules,

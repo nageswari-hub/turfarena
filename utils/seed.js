@@ -364,7 +364,7 @@ async function getHydratedState() {
   await ensureSeeded();
 
   const [turfs, bookings, overrides, tournament, config, venue] = await Promise.all([
-    Turf.find({}).sort({ id: 1 }).lean(),
+    Turf.find({ archived: { $ne: true } }).sort({ id: 1 }).lean(),
     Booking.find({}).sort({ createdAt: -1 }).lean(),
     SlotOverride.find({}).lean(),
     Tournament.findOne({}).sort({ updatedAt: -1 }).lean(),
