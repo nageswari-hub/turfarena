@@ -1089,6 +1089,21 @@
     );
   }
 
+  function fetchOfficials() {
+    return syncApi('/api/tournament/officials', 'GET');
+  }
+
+  function assignMatchOfficial(matchId, payload) {
+    return syncApi(`/api/tournament/matches/${encodeURIComponent(matchId)}/officials`, 'POST', payload);
+  }
+
+  function removeMatchOfficial(matchId, officialId) {
+    return syncApi(
+      `/api/tournament/matches/${encodeURIComponent(matchId)}/officials/${encodeURIComponent(officialId)}`,
+      'DELETE'
+    );
+  }
+
   function transitionMatchLifecycle(matchId, nextState) {
     return syncApi(
       `/api/tournament/matches/${encodeURIComponent(matchId)}/lifecycle`,
@@ -1443,6 +1458,9 @@
     checkMatchConflict,
     updateMatchSchedule,
     updateMatchScore,
+    fetchOfficials,
+    assignMatchOfficial,
+    removeMatchOfficial,
     transitionMatchLifecycle,
     undoMatchScore,
     correctMatchEvent,

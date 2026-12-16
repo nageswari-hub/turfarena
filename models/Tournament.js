@@ -47,6 +47,15 @@ const matchSchema = new mongoose.Schema(
     hour: { type: Number, required: true },
     nextMatchId: { type: String, default: null },
     nextSlot: { type: String, default: null },
+    officials: [
+      {
+        _id: false,
+        officialId: { type: String, required: true },
+        name: { type: String, required: true },
+        role: { type: String, enum: ['Referee', 'Assistant Referee', 'Umpire', 'Scorer'], default: 'Referee' },
+        status: { type: String, enum: ['assigned', 'confirmed'], default: 'assigned' }
+      }
+    ],
     stateHistory: [
       {
         _id: false,
