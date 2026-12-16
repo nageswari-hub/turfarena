@@ -7,6 +7,35 @@ const { getHydratedState, todayISO } = require('../utils/seed');
 
 const router = express.Router();
 
+const SPLIT_EXPIRY_MINUTES = Math.max(1, Number(process.env.SPLIT_EXPIRY_MINUTES) || 60);
+
+async function expireOverdueSplitBookings(now = new Date()) {
+  const result = await Booking.updateMany(
+    {
+      paymentMode: 'split',
+      status: 'split_pending',
+      splitExpiresAt: { $lte: now }
+    },
+    {
+      $set: {
+        status: 'cancelled',
+        refundNote: 'Split payment expired (auto-released)'
+      }
+    }
+  );
+  return result.modifiedCount || 0;
+}
+
+router.post('/expire-splits', async (req, res, next) => {
+  try {
+    const expiredCount = await expireOverdueSplitBookings();
+    const state = await getHydratedState();
+    res.json({ expiredCount, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
 function calculateRefund(booking, rules) {
   const slotDateTime = new Date(`${booking.date}T${String(booking.hour).padStart(2, '0')}:00:00`);
   const hoursLeft = (slotDateTime.getTime() - Date.now()) / (1000 * 60 * 60);
