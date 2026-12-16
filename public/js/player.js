@@ -165,10 +165,41 @@
     update();
   }
 
-  function renderSlotGrid(container, helpers, venues) {
+  async function loadSlots(grid, helpers, venues, turfId, date) {
+    try {
+      const query = new URLSearchParams({ turfId, date });
+      const response = await fetch('/api/slots?' + query);
+      const slots = await response.json();
+      if (!response.ok) throw new Error(slots.error || 'Could not load availability.');
+      if (!grid.isConnected) return;
+      const rows = slots.map(slot => ({
+        ...slot,
+        status: slot.split ? 'split_pending' : slot.rain ? 'rain_affected' : slot.status.toLowerCase(),
+        label: slot.split ? 'Split Pending' : slot.rain ? 'Rain Affected' : slot.status
+      }));
+      renderSlotGrid(grid.closest('#venueResults'), helpers, venues, rows);
+    } catch (err) {
+      if (!grid.isConnected) return;
+      grid.textContent = err.message;
+      const retry = document.createElement('button');
+      retry.className = 'btn btn-ghost btn-sm';
+      retry.textContent = 'Retry';
+      retry.onclick = () => {
+        grid.textContent = 'Loading availability…';
+        loadSlots(grid, helpers, venues, turfId, date);
+      };
+      grid.append(retry);
+    }
+  }
+
+  function renderSlotGrid(container, helpers, venues, rows) {
     const state = S.getState();
     const turf = S.getTurf(state.selectedTurfId);
-    const hours = S.getOperatingHours();
+    if (!rows && !S.isApiConnected()) {
+      rows = Array.from({ length: 18 }, (_, i) => ({
+        hour: i + 6, ...S.getSlotState(turf.id, state.selectedDate, i + 6)
+      }));
+    }
 
     const kpis = `
       <div class="kpi-grid">
@@ -195,9 +226,10 @@
       </div>
     `;
 
-    const slotCards = hours
-      .map((hour) => {
-        const info = S.getSlotState(turf.id, state.selectedDate, hour);
+    const slotCards = rows ? rows
+      .map((info) => {
+        const { hour } = info;
+        if (!info.bookable) selectedHours.delete(hour);
         const isSelected = selectedHours.has(hour) && info.bookable;
         const classes = ['slot-tile'];
         if (info.isPeak) classes.push('peak');
@@ -230,10 +262,11 @@
           </button>
         `;
       })
-      .join('');
+      .join('') : 'Loading availability…';
 
-    const selectedArray = Array.from(selectedHours).sort((a, b) => a - b);
-    const totalSelectedAmount = selectedArray.reduce((sum, h) => sum + S.getSlotPrice(turf, h), 0);
+    const selected = (rows || []).filter(row => row.bookable && selectedHours.has(row.hour));
+    const selectedArray = selected.map(row => row.hour);
+    const totalSelectedAmount = selected.reduce((sum, row) => sum + row.price, 0);
 
     const dock = selectedArray.length
       ? `
@@ -295,8 +328,15 @@
     `;
 
     container.querySelector('#venueInfoBtn').addEventListener('click', () => openVenueInfo(turf, helpers));
+    if (!rows) {
+      loadSlots(container.querySelector('.slot-grid'), helpers, venues, turf.id, state.selectedDate);
+    }
 
     container.querySelector('#playerDateInput').addEventListener('change', (e) => {
+      if (!e.target.value) {
+        e.target.value = state.selectedDate;
+        return;
+      }
       selectedHours.clear();
       S.setSelectedDate(e.target.value);
     });
@@ -311,7 +351,7 @@
         const hour = Number(btn.dataset.hour);
         if (selectedHours.has(hour)) selectedHours.delete(hour);
         else selectedHours.add(hour);
-        helpers.rerender();
+        renderSlotGrid(container, helpers, venues, rows);
       });
     });
 
@@ -319,7 +359,7 @@
     if (clearBtn) {
       clearBtn.addEventListener('click', () => {
         selectedHours.clear();
-        helpers.rerender();
+        renderSlotGrid(container, helpers, venues, rows);
       });
     }
 
