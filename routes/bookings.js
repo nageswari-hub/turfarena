@@ -41,7 +41,7 @@ function calculateRefund(booking, rules) {
 
 router.post('/', async (req, res, next) => {
   try {
-    const { slots, teamName, captainName, paymentMode, splitShares } = req.body;
+    const { slots, teamName, captainName, paymentMode, splitShares, customSplits } = req.body;
     if (!Array.isArray(slots) || slots.length === 0) {
       return res.status(400).json({ error: 'At least one slot is required' });
     }
@@ -105,6 +105,51 @@ router.post('/', async (req, res, next) => {
 
     const state = await getHydratedState();
     res.status(201).json({ created, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/:id/split-allocations', async (req, res, next) => {
+  try {
+    const booking = await Booking.findOne({ id: req.params.id });
+    if (!booking) return res.status(404).json({ error: 'Booking not found' });
+    if (booking.paymentMode !== 'split' || booking.status !== 'split_pending') {
+      return res.status(400).json({ error: 'Allocations can only be updated for pending split bookings' });
+    }
+    if (booking.captainName !== req.user.name) {
+      return res.status(403).json({ error: 'Only the captain can assign custom split allocations' });
+    }
+
+    const check = validateCustomSplits(req.body.customSplits, booking.amount);
+    if (check.error) {
+      return res.status(400).json({ error: check.error });
+    }
+
+    const teammates = check.allocations.map((a, i) => ({
+      name: a.name,
+      paid: i === 0,
+      amount: a.amount
+    }));
+
+    const updated = await Booking.findOneAndUpdate(
+      { id: booking.id, status: 'split_pending', __v: booking.__v },
+      {
+        $set: {
+          teammates,
+          splitTotalShares: teammates.length,
+          splitPaidShares: 1
+        },
+        $inc: { __v: 1 }
+      },
+      { new: true }
+    );
+    if (!updated) {
+      return res.status(409).json({ error: 'Booking was updated concurrently; please retry' });
+    }
+
+    const state = await getHydratedState();
+    res.json({ booking: updated.toObject(), state });
   } catch (err) {
     next(err);
   }
