@@ -4,9 +4,12 @@
 
   function getTabs(state) {
     const liveCount = state.tournament.matches.filter((m) => m.status === 'live').length;
+    const pendingCount = (state.tournament.registeredTeams || []).filter((t) => t.status === 'pending').length;
+    const approvedCount = (state.tournament.registeredTeams || []).filter((t) => t.status === 'approved').length;
     return [
       { id: 'scorecard', label: 'Live Match Scorecard Console', badge: liveCount ? 'LIVE' : '', badgeType: liveCount ? 'live' : '' },
-      { id: 'seeding', label: 'Team Seeding', badge: `${(state.tournament.registeredTeams || []).filter((t) => t.status === 'approved').length}` },
+      { id: 'approvals', label: 'Team Approvals', badge: pendingCount ? String(pendingCount) : '', badgeType: pendingCount ? 'live' : '' },
+      { id: 'seeding', label: 'Team Seeding', badge: `${approvedCount}` },
       { id: 'bracket', label: 'Tournament Bracket Generator', badge: `${state.tournament.format} Teams` }
     ];
   }
@@ -14,6 +17,8 @@
   function render(tab, container, helpers) {
     if (tab === 'bracket') {
       renderBracketGenerator(container, helpers);
+    } else if (tab === 'approvals') {
+      renderTeamApprovals(container, helpers);
     } else if (tab === 'seeding') {
       renderTeamSeeding(container, helpers);
     } else {
@@ -265,6 +270,123 @@
     });
   }
 
+  function renderTeamApprovals(container, helpers) {
+    const state = S.getState();
+    const trn = state.tournament;
+    const teams = trn.registeredTeams || [];
+    const pendingCount = teams.filter((t) => t.status === 'pending').length;
+    const approvedCount = teams.filter((t) => t.status === 'approved').length;
+    const rejectedCount = teams.filter((t) => t.status === 'rejected').length;
+
+    container.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Pending Team Approvals</h2>
+            <p class="card-sub">${S.escapeHTML(trn.name)} • Review registrations, verify entry payments, and approve eligible teams.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <span class="badge badge-booked">Pending: ${pendingCount}</span>
+            <span class="badge badge-offpeak">Approved: ${approvedCount}</span>
+            <span class="badge badge-live">Rejected: ${rejectedCount}</span>
+          </div>
+        </div>
+
+        ${
+          teams.length === 0
+            ? '<div class="muted text-sm" style="padding:16px 0;">No team registrations in the approval queue yet.</div>'
+            : `<div style="display:flex; flex-direction:column; gap:10px;">
+                ${teams
+                  .map((t) => {
+                    const teamId = t._id || t.id;
+                    const regDate = t.createdAt ? new Date(t.createdAt).toLocaleDateString() : 'N/A';
+                    const statusBadge =
+                      t.status === 'approved'
+                        ? 'badge-offpeak'
+                        : t.status === 'rejected'
+                          ? 'badge-live'
+                          : 'badge-booked';
+                    return `
+                      <div class="card" style="background:var(--bg-elevated); padding:12px 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+                        <div>
+                          <div style="font-weight:700; font-size:15px;">${S.escapeHTML(t.teamName)}</div>
+                          <div class="text-sm muted">Captain: ${S.escapeHTML(t.captain)} • Registered: ${S.escapeHTML(regDate)}</div>
+                          <div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap;">
+                            <span class="badge ${t.paidEntry ? 'badge-offpeak' : 'badge-booked'}">${t.paidEntry ? 'Entry Paid' : 'Payment Unverified'}</span>
+                            <span class="badge ${statusBadge}">${S.escapeHTML(t.status.toUpperCase())}</span>
+                          </div>
+                        </div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                          <button class="btn btn-ghost btn-sm" data-team-detail="${S.escapeHTML(teamId)}">View Details</button>
+                          <button class="btn btn-ghost btn-sm" data-team-paid="${S.escapeHTML(teamId)}" data-paid="${t.paidEntry ? '1' : '0'}">${t.paidEntry ? 'Mark Unpaid' : 'Verify Payment'}</button>
+                          <button class="btn btn-primary btn-sm" data-team-approve="${S.escapeHTML(teamId)}" ${t.status === 'approved' ? 'disabled' : ''}>Approve</button>
+                          <button class="btn btn-danger btn-sm" data-team-reject="${S.escapeHTML(teamId)}" ${t.status === 'rejected' ? 'disabled' : ''}>Reject</button>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>`
+        }
+      </div>
+    `;
+
+    container.querySelectorAll('[data-team-approve]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await S.updateTeamApproval(trn.id, btn.dataset.teamApprove, 'approved');
+          helpers.toast('Team approved and eligible for bracket!');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to approve team.', 'error');
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-team-reject]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!window.confirm('Are you sure you want to reject this team registration?')) return;
+        try {
+          await S.updateTeamApproval(trn.id, btn.dataset.teamReject, 'rejected');
+          helpers.toast('Team registration rejected.');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to reject team.', 'error');
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-team-paid]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const nextPaid = btn.dataset.paid !== '1';
+        try {
+          await S.updateTeamApproval(trn.id, btn.dataset.teamPaid, undefined, nextPaid);
+          helpers.toast(nextPaid ? 'Entry payment verified.' : 'Entry payment marked unpaid.');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to update payment status.', 'error');
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-team-detail]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const team = teams.find((t) => (t._id || t.id) === btn.dataset.teamDetail);
+        if (!team) return;
+        helpers.openModal(`
+          <div class="modal-head">
+            <h3 class="card-title">${S.escapeHTML(team.teamName)}</h3>
+            <button class="btn btn-ghost btn-sm" data-close-modal>Close</button>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:8px; margin-top:12px;">
+            <div><strong>Captain:</strong> ${S.escapeHTML(team.captain)}</div>
+            <div><strong>Approval Status:</strong> ${S.escapeHTML(team.status.toUpperCase())}</div>
+            <div><strong>Entry Payment:</strong> ${team.paidEntry ? 'Paid & Verified' : 'Unverified / Unpaid'}</div>
+            <div><strong>Registered At:</strong> ${team.createdAt ? new Date(team.createdAt).toLocaleString() : 'N/A'}</div>
+            <div><strong>Last Updated:</strong> ${team.updatedAt ? new Date(team.updatedAt).toLocaleString() : 'N/A'}</div>
+          </div>
+        `);
+      });
+    });
+  }
+
   function renderTeamSeeding(container, helpers) {
     const state = S.getState();
     const trn = state.tournament;
@@ -358,10 +480,6 @@
   function renderBracketGenerator(container, helpers) {
     const state = S.getState();
     const trn = state.tournament;
-    const isCricket =
-      trn.rulebook?.scoringType === 'runs' ||
-      (!trn.rulebook?.scoringType && String(trn.sport || '').toLowerCase().includes('cricket'));
-    const scoringType = isCricket ? 'runs' : 'goals';
 
     const roundsMap = new Map();
     trn.matches.forEach((m) => {

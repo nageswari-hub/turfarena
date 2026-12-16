@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const express = require('express');
 const Turf = require('../models/Turf');
 const Booking = require('../models/Booking');
@@ -5,6 +6,15 @@ const PlatformConfig = require('../models/PlatformConfig');
 const { getHydratedState, todayISO } = require('../utils/seed');
 
 const router = express.Router();
+
+async function generateUniqueSplitToken(maxAttempts = 5) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const token = crypto.randomBytes(32).toString('hex');
+    const existing = await Booking.exists({ splitToken: token });
+    if (!existing) return token;
+  }
+  throw new Error('Failed to generate a unique split payment token');
+}
 
 function isPeakHour(turf, hour) {
   return hour >= Number(turf.peakStart) && hour <= Number(turf.peakEnd);
@@ -92,22 +102,39 @@ router.post('/', async (req, res, next) => {
         });
       }
 
-      const doc = await Booking.create({
-        id: `BK-${groupCode}${slots.length > 1 ? `-${idx + 1}` : ''}`,
-        turfId: slot.turfId,
-        date: slot.date,
-        hour: Number(slot.hour),
-        teamName: teamName || defaultTeam,
-        captainName: cap,
-        amount: price,
-        isPeak: peak,
-        paymentMode: paymentMode === 'split' ? 'split' : 'full',
-        status: paymentMode === 'split' ? 'split_pending' : 'confirmed',
-        splitTotalShares: shares,
-        splitPaidShares: 1,
-        splitLink: paymentMode === 'split' ? `https://turfarena.app/pay/TA-${groupCode}` : '',
-        teammates
-      });
+      const isSplit = paymentMode === 'split';
+      let doc;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const splitToken = isSplit ? await generateUniqueSplitToken() : undefined;
+        try {
+          doc = await Booking.create({
+            id: `BK-${groupCode}${slots.length > 1 ? `-${idx + 1}` : ''}`,
+            turfId: slot.turfId,
+            date: slot.date,
+            hour: Number(slot.hour),
+            teamName: teamName || defaultTeam,
+            captainName: cap,
+            amount: price,
+            isPeak: peak,
+            paymentMode: isSplit ? 'split' : 'full',
+            status: isSplit ? 'split_pending' : 'confirmed',
+            splitTotalShares: shares,
+            splitPaidShares: 1,
+            ...(isSplit ? { splitToken } : {}),
+            splitLink: isSplit ? `https://turfarena.app/pay/TA-${groupCode}` : '',
+            teammates
+          });
+          break;
+        } catch (createErr) {
+          const isTokenCollision =
+            createErr &&
+            createErr.code === 11000 &&
+            createErr.keyPattern &&
+            createErr.keyPattern.splitToken;
+          if (isTokenCollision && attempt < 4) continue;
+          throw createErr;
+        }
+      }
       created.push(doc.toObject());
     }
 
