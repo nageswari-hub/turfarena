@@ -37,6 +37,7 @@ const bookingSchema = new mongoose.Schema(
     date: { type: String, required: true, index: true },
     hour: { type: Number, required: true },
     teamName: { type: String, required: true },
+    teamId: { type: mongoose.Schema.Types.ObjectId, ref: 'Team', index: true },
     captainName: { type: String, required: true },
     playerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     bookingRef: String,
