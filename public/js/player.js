@@ -1,6 +1,10 @@
 (function (global) {
   const S = global.TurfStore;
   const selectedHours = new Set();
+  const filters = { search: '', sport: 'All', maxRate: '', sort: '' };
+  let filterTimer;
+  let request;
+  let lastSearch;
 
   function getTabs(state) {
     const myPending = state.bookings.filter(
@@ -20,14 +24,182 @@
     } else if (tab === 'tournaments') {
       renderTournaments(container, helpers);
     } else {
-      renderSlotGrid(container, helpers);
+      renderDiscovery(container, helpers);
     }
   }
 
-  function renderSlotGrid(container, helpers) {
+  function renderDiscovery(container, helpers) {
+    container.innerHTML = `
+      <div class="card" style="margin-bottom:16px">
+        <div class="field-row">
+          <div class="field" style="flex:1">
+            <label for="venueSearch">Search venues</label>
+            <input class="input" id="venueSearch" type="search" maxlength="100" placeholder="Venue name">
+          </div>
+          <div class="field">
+            <label for="venueRate">Max off-peak ₹/hr</label>
+            <input class="input" id="venueRate" type="number" min="0" step="0.01" placeholder="Any price">
+          </div>
+          <div class="field">
+            <label for="venueSort">Off-peak price</label>
+            <select class="select" id="venueSort">
+              <option value="">Default order</option>
+              <option value="asc">Low to high</option>
+              <option value="desc">High to low</option>
+            </select>
+          </div>
+          <button class="btn btn-ghost" id="clearFilters">Clear filters</button>
+        </div>
+        <div class="field-row" style="margin-top:12px">
+          ${['All', '7v7', '5v5', 'Box Cricket'].map(sport =>
+            `<button class="btn btn-sm" style="border-radius:999px" data-sport="${sport}">${sport}</button>`
+          ).join('')}
+          <span class="text-sm muted" role="status" id="venueStatus"></span>
+        </div>
+      </div>
+      <div id="venueResults"></div>`;
+    const search = container.querySelector('#venueSearch');
+    const rate = container.querySelector('#venueRate');
+    const sort = container.querySelector('#venueSort');
+    const results = container.querySelector('#venueResults');
+    const status = container.querySelector('#venueStatus');
+    const pills = container.querySelectorAll('[data-sport]');
+    search.value = filters.search;
+    rate.value = filters.maxRate;
+    sort.value = filters.sort;
+
+    function show(venues) {
+      if (filters.sort) {
+        const direction = filters.sort === 'asc' ? 1 : -1;
+        venues.sort((a, b) => direction * (a.offPeakRate - b.offPeakRate));
+      }
+      status.textContent = venues.length ? `${venues.length} venue${venues.length === 1 ? '' : 's'}` : 'No matching venues. Try clearing filters.';
+      if (!venues.length) {
+        results.replaceChildren();
+        return;
+      }
+      if (!venues.some(t => t.id === S.getState().selectedTurfId)) {
+        selectedHours.clear();
+        const focused = document.activeElement;
+        const caret = search.selectionStart;
+        S.setSelectedTurf(venues[0].id);
+        if (focused === search || focused === rate) {
+          const input = container.querySelector('#' + focused.id);
+          input.focus();
+          if (focused === search) input.setSelectionRange(caret, caret);
+        }
+        return;
+      }
+      renderSlotGrid(results, helpers, venues);
+    }
+
+    function update(delay = 0) {
+      clearTimeout(filterTimer);
+      request?.abort();
+      for (const pill of pills) {
+        const active = pill.dataset.sport === filters.sport;
+        pill.classList.toggle('btn-primary', active);
+        pill.classList.toggle('btn-ghost', !active);
+        pill.setAttribute('aria-pressed', active);
+      }
+      filters.search = search.value;
+      filters.maxRate = rate.value;
+      filters.sort = sort.value;
+      if (!rate.validity.valid) {
+        status.textContent = 'Enter a non-negative hourly price with up to two decimal places.';
+        results.replaceChildren();
+        return;
+      }
+      const query = new URLSearchParams();
+      if (filters.search.trim()) query.set('search', filters.search.trim());
+      if (filters.sport !== 'All') query.set('sport', filters.sport);
+      if (filters.maxRate) query.set('maxRate', filters.maxRate);
+      const turfs = S.getState().turfs;
+      if (!query.toString() || !S.isApiConnected()) {
+        lastSearch = null;
+        const sport = new RegExp('\\b' + filters.sport + '\\b', 'i');
+        show(turfs.filter(t => !t.archived &&
+          t.name.toLowerCase().includes(filters.search.trim().toLowerCase()) &&
+          (filters.sport === 'All' || sport.test(t.size)) &&
+          (!filters.maxRate || t.offPeakRate <= Number(filters.maxRate))));
+        return;
+      }
+      // Slot clicks rerender the dashboard without changing the venue list.
+      const key = query.toString();
+      if (lastSearch?.turfs === turfs && lastSearch.key === key) {
+        show(turfs.filter(t => lastSearch.ids.has(t.id)));
+        return;
+      }
+      status.textContent = 'Searching…';
+      results.replaceChildren();
+      filterTimer = setTimeout(async () => {
+        const controller = new AbortController();
+        request = controller;
+        try {
+          const response = await fetch('/api/turfs?' + query, { signal: controller.signal });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Venue search failed.');
+          if (!results.isConnected || controller.signal.aborted) return;
+          const ids = new Set(data.map(t => t.id));
+          lastSearch = { turfs, key, ids };
+          show(turfs.filter(t => ids.has(t.id)));
+        } catch (err) {
+          if (controller.signal.aborted || !results.isConnected) return;
+          results.replaceChildren();
+          status.textContent = err.message;
+        }
+      }, delay);
+    }
+
+    search.oninput = rate.oninput = () => update(250);
+    sort.onchange = () => update();
+    pills.forEach(pill => pill.onclick = () => {
+      filters.sport = pill.dataset.sport;
+      update();
+    });
+    container.querySelector('#clearFilters').onclick = () => {
+      search.value = rate.value = sort.value = '';
+      filters.sport = 'All';
+      update();
+    };
+    update();
+  }
+
+  async function loadSlots(grid, helpers, venues, turfId, date) {
+    try {
+      const query = new URLSearchParams({ turfId, date });
+      const response = await fetch('/api/slots?' + query);
+      const slots = await response.json();
+      if (!response.ok) throw new Error(slots.error || 'Could not load availability.');
+      if (!grid.isConnected) return;
+      const rows = slots.map(slot => ({
+        ...slot,
+        status: slot.split ? 'split_pending' : slot.rain ? 'rain_affected' : slot.status.toLowerCase(),
+        label: slot.split ? 'Split Pending' : slot.rain ? 'Rain Affected' : slot.status
+      }));
+      renderSlotGrid(grid.closest('#venueResults'), helpers, venues, rows);
+    } catch (err) {
+      if (!grid.isConnected) return;
+      grid.textContent = err.message;
+      const retry = document.createElement('button');
+      retry.className = 'btn btn-ghost btn-sm';
+      retry.textContent = 'Retry';
+      retry.onclick = () => {
+        grid.textContent = 'Loading availability…';
+        loadSlots(grid, helpers, venues, turfId, date);
+      };
+      grid.append(retry);
+    }
+  }
+
+  function renderSlotGrid(container, helpers, venues, rows) {
     const state = S.getState();
     const turf = S.getTurf(state.selectedTurfId);
-    const hours = S.getOperatingHours();
+    if (!rows && !S.isApiConnected()) {
+      rows = Array.from({ length: 18 }, (_, i) => ({
+        hour: i + 6, ...S.getSlotState(turf.id, state.selectedDate, i + 6)
+      }));
+    }
 
     const kpis = `
       <div class="kpi-grid">
@@ -54,9 +226,10 @@
       </div>
     `;
 
-    const slotCards = hours
-      .map((hour) => {
-        const info = S.getSlotState(turf.id, state.selectedDate, hour);
+    const slotCards = rows ? rows
+      .map((info) => {
+        const { hour } = info;
+        if (!info.bookable) selectedHours.delete(hour);
         const isSelected = selectedHours.has(hour) && info.bookable;
         const classes = ['slot-tile'];
         if (info.isPeak) classes.push('peak');
@@ -85,14 +258,15 @@
               <span class="badge ${badgeClass}">${S.escapeHTML(info.label)}</span>
             </div>
             <div class="slot-price">${S.formatINR(info.price)}</div>
+            <span class="badge ${info.isPeak ? 'badge-peak' : 'badge-offpeak'}">${info.isPeak ? 'Peak' : 'Off-Peak'}</span>
             <div class="slot-meta">${S.escapeHTML(subText)}</div>
           </button>
         `;
       })
-      .join('');
+      .join('') : 'Loading availability…';
 
-    const selectedArray = Array.from(selectedHours).sort((a, b) => a - b);
-    const totalSelectedAmount = selectedArray.reduce((sum, h) => sum + S.getSlotPrice(turf, h), 0);
+    const selected = (rows || []).filter(row => row.bookable && selectedHours.has(row.hour));
+    const selectedArray = selected.map(row => row.hour);
 
     const dock = selectedArray.length
       ? `
@@ -100,12 +274,13 @@
           <div>
             <strong>${selectedArray.length} slot${selectedArray.length > 1 ? 's' : ''} selected</strong>
             <div class="text-sm muted">
-              ${selectedArray.map((h) => S.formatHour(h)).join(', ')} • Total: <strong style="color:var(--emerald);">${S.formatINR(totalSelectedAmount)}</strong>
+              ${selectedArray.map((h) => S.formatHour(h)).join(', ')}
             </div>
+            <div id="slotQuote" role="status">Getting quote…</div>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button class="btn btn-ghost btn-sm" id="clearSlotsBtn">Clear</button>
-            <button class="btn btn-primary" id="openBookModalBtn">Book / Create Split Link</button>
+            <button class="btn btn-primary" id="openBookModalBtn" disabled>Book / Create Split Link</button>
           </div>
         </div>
       `
@@ -127,14 +302,15 @@
             <div class="field">
               <label for="playerTurfSelect">Venue / Pitch</label>
               <select class="select" id="playerTurfSelect">
-                ${state.turfs
+                ${venues
                   .map(
                     (t) =>
-                      `<option value="${t.id}" ${t.id === turf.id ? 'selected' : ''}>${S.escapeHTML(t.name)}</option>`
+                      `<option value="${S.escapeHTML(t.id)}" ${t.id === turf.id ? 'selected' : ''}>${S.escapeHTML(t.name)} · ${S.formatINR(t.offPeakRate)}/hr</option>`
                   )
                   .join('')}
               </select>
             </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="venueInfoBtn">Venue Info</button>
           </div>
         </div>
 
@@ -152,7 +328,16 @@
       ${dock}
     `;
 
+    container.querySelector('#venueInfoBtn').addEventListener('click', () => openVenueInfo(turf, helpers));
+    if (!rows) {
+      loadSlots(container.querySelector('.slot-grid'), helpers, venues, turf.id, state.selectedDate);
+    }
+
     container.querySelector('#playerDateInput').addEventListener('change', (e) => {
+      if (!e.target.value) {
+        e.target.value = state.selectedDate;
+        return;
+      }
       selectedHours.clear();
       S.setSelectedDate(e.target.value);
     });
@@ -167,7 +352,7 @@
         const hour = Number(btn.dataset.hour);
         if (selectedHours.has(hour)) selectedHours.delete(hour);
         else selectedHours.add(hour);
-        helpers.rerender();
+        renderSlotGrid(container, helpers, venues, rows);
       });
     });
 
@@ -175,17 +360,102 @@
     if (clearBtn) {
       clearBtn.addEventListener('click', () => {
         selectedHours.clear();
-        helpers.rerender();
+        renderSlotGrid(container, helpers, venues, rows);
       });
     }
 
     const bookBtn = container.querySelector('#openBookModalBtn');
     if (bookBtn) {
-      bookBtn.addEventListener('click', () => openBookingModal(turf, selectedArray, totalSelectedAmount, helpers));
+      loadQuote(container, turf, selectedArray, bookBtn, helpers);
     }
   }
 
-  function openBookingModal(turf, hours, totalAmount, helpers) {
+  async function openVenueInfo(turf, helpers) {
+    helpers.openModal(`
+      <div class="modal-header">
+        <h3 style="margin:0">Venue Info</h3>
+        <button class="btn btn-ghost btn-sm" id="closeModalBtn">Close</button>
+      </div>
+      <div id="venueDetails" role="status">Loading venue details…</div>
+    `);
+    const details = document.getElementById('venueDetails');
+    document.getElementById('closeModalBtn').focus();
+    try {
+      let venue = turf;
+      if (S.isApiConnected()) {
+        const response = await fetch('/api/turfs/' + encodeURIComponent(turf.id));
+        if (!response.ok) {
+          throw new Error(response.status === 404 ? 'Venue not found.' : 'Could not load venue details.');
+        }
+        venue = await response.json();
+      }
+      if (!details.isConnected) return;
+      const chip = (label, available) => {
+        const value = available == null ? 'Not listed' : available ? 'Yes' : 'No';
+        return `<span class="badge ${available ? 'badge-offpeak' : 'badge-booked'}">${label}: ${value}</span>`;
+      };
+      details.innerHTML = `
+        <h2 class="card-title">${S.escapeHTML(venue.name)}</h2>
+        <p class="card-sub">${S.escapeHTML(venue.sport || venue.size)}</p>
+        <p>Dimensions · ${S.escapeHTML(venue.dimensions || 'Not listed')}</p>
+        <p>Surface · ${S.escapeHTML(venue.surface)}</p>
+        <p>Off-peak · <strong>${S.formatINR(venue.offPeakRate)}/hr</strong></p>
+        <p>Peak · <strong>${S.formatINR(venue.peakRate)}/hr</strong></p>
+        <h4>Amenities</h4>
+        <div class="legend">
+          ${chip('Parking', venue.parking)}
+          ${chip('Floodlights', venue.floodlights)}
+          ${(venue.amenities || []).map(item =>
+            `<span class="badge badge-offpeak">${S.escapeHTML(item)}</span>`).join('')}
+        </div>`;
+    } catch (err) {
+      if (details.isConnected) {
+        details.textContent = err.message;
+        const retry = document.createElement('button');
+        retry.className = 'btn btn-ghost btn-sm';
+        retry.textContent = 'Retry';
+        retry.onclick = () => openVenueInfo(turf, helpers);
+        details.append(' ', retry);
+      }
+    }
+  }
+
+  function priceBreakdown(quote) {
+    const tax = quote.tax == null ? 'Tax not configured'
+      : `Tax (${Number(quote.taxPercent)}%) ${S.formatINR(quote.tax)}`;
+    return `<div class="field-row text-sm">
+      <span>Base ${S.formatINR(quote.baseAmount)}</span>
+      <span>Peak surcharge ${S.formatINR(quote.peakSurcharge)}</span>
+      <span>${tax}</span>
+      <strong style="color:var(--emerald)">Total payable ${S.formatINR(quote.totalPayable)}</strong>
+    </div>`;
+  }
+
+  async function loadQuote(container, turf, hours, button, helpers) {
+    const output = container.querySelector('#slotQuote');
+    output.textContent = 'Getting quote…';
+    try {
+      const query = new URLSearchParams({ turfId: turf.id, hours: hours.join(',') });
+      const response = await fetch('/api/slots/quote?' + query);
+      const quote = await response.json();
+      if (!response.ok || !Number.isFinite(quote.totalPayable)) throw new Error('Quote unavailable');
+      if (!output.isConnected) return;
+      output.innerHTML = priceBreakdown(quote);
+      button.disabled = false;
+      button.onclick = () => openBookingModal(turf, hours, quote, helpers);
+    } catch {
+      if (!output.isConnected) return;
+      output.textContent = 'Unable to load the price quote. ';
+      const retry = document.createElement('button');
+      retry.className = 'btn btn-ghost btn-sm';
+      retry.textContent = 'Retry';
+      retry.onclick = () => loadQuote(container, turf, hours, button, helpers);
+      output.append(retry);
+    }
+  }
+
+  function openBookingModal(turf, hours, quote, helpers) {
+    const totalAmount = quote.totalPayable;
     const state = S.getState();
     helpers.openModal(`
       <div class="modal-header">
@@ -197,6 +467,7 @@
       </div>
       <div style="display:flex; flex-direction:column; gap:12px;">
         <div class="field">
+          ${priceBreakdown(quote)}
           <label>Team Name</label>
           <input class="input" id="bkTeamName" value="${S.escapeHTML(state.playerProfile.team)}" />
         </div>
@@ -240,6 +511,7 @@
       const splitShares = Number(document.getElementById('bkShares').value);
       const slots = hours.map((h) => ({ turfId: turf.id, date: state.selectedDate, hour: h }));
       const created = S.createBookings(slots, {
+        quote,
         teamName,
         captainName: state.playerProfile.name,
         paymentMode,

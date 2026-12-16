@@ -9,6 +9,27 @@ const teammateSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const paymentTransactionSchema = new mongoose.Schema(
+  {
+    transactionRef: { type: String, required: true },
+    status: { type: String, enum: ['success', 'failed', 'pending'], required: true },
+    amount: { type: Number, required: true },
+    payerName: { type: String, default: '' },
+    createdAt: { type: Date, default: Date.now }
+  },
+  { _id: false }
+);
+
+const splitReminderSchema = new mongoose.Schema(
+  {
+    recipientName: { type: String, required: true },
+    reminderType: { type: String, default: 'in_app' },
+    sentBy: { type: String, default: '' },
+    createdAt: { type: Date, default: Date.now }
+  },
+  { _id: false }
+);
+
 const bookingSchema = new mongoose.Schema(
   {
     id: { type: String, required: true, unique: true },
@@ -29,6 +50,16 @@ const bookingSchema = new mongoose.Schema(
     splitPaidShares: { type: Number, default: 1 },
     splitLink: { type: String, default: '' },
     teammates: [teammateSchema],
+    pricingBreakdown: {
+      baseAmount: { type: Number },
+      platformFee: { type: Number, default: 0 },
+      gstAmount: { type: Number, default: 0 },
+      totalAmount: { type: Number },
+      platformFeePercent: { type: Number, default: 0 },
+      gstPercent: { type: Number, default: 0 }
+    },
+    paymentTransactions: [paymentTransactionSchema],
+    splitReminders: [splitReminderSchema],
     refundAmount: { type: Number, default: 0 },
     refundNote: { type: String, default: '' }
   },

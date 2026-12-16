@@ -4,9 +4,12 @@
 
   function getTabs(state) {
     const liveCount = state.tournament.matches.filter((m) => m.status === 'live').length;
+    const pendingCount = (state.tournament.registeredTeams || []).filter((t) => t.status === 'pending').length;
+    const approvedCount = (state.tournament.registeredTeams || []).filter((t) => t.status === 'approved').length;
     return [
       { id: 'scorecard', label: 'Live Match Scorecard Console', badge: liveCount ? 'LIVE' : '', badgeType: liveCount ? 'live' : '' },
-      { id: 'seeding', label: 'Team Seeding', badge: `${(state.tournament.registeredTeams || []).filter((t) => t.status === 'approved').length}` },
+      { id: 'approvals', label: 'Team Approvals', badge: pendingCount ? String(pendingCount) : '', badgeType: pendingCount ? 'live' : '' },
+      { id: 'seeding', label: 'Team Seeding', badge: `${approvedCount}` },
       { id: 'bracket', label: 'Tournament Bracket Generator', badge: `${state.tournament.format} Teams` }
     ];
   }
@@ -14,6 +17,8 @@
   function render(tab, container, helpers) {
     if (tab === 'bracket') {
       renderBracketGenerator(container, helpers);
+    } else if (tab === 'approvals') {
+      renderTeamApprovals(container, helpers);
     } else if (tab === 'seeding') {
       renderTeamSeeding(container, helpers);
     } else {
@@ -121,6 +126,28 @@
             }
           </div>
 
+          <div class="card" style="background:var(--bg-elevated); margin-bottom:16px; padding:12px;">
+            <div style="font-weight:700; margin-bottom:8px;">Match Slot &amp; Turf Conflict Checker</div>
+            <div class="field-row" style="align-items:flex-end;">
+              <div class="field" style="flex:2;">
+                <label>Turf</label>
+                <select class="select" id="slotTurfSelect" ${isCompleted ? 'disabled' : ''}>
+                  ${state.turfs.map((t) => `<option value="${t.id}" ${t.id === match.turfId ? 'selected' : ''}>${S.escapeHTML(t.name)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="field" style="flex:1;">
+                <label>Date</label>
+                <input class="input" type="date" id="slotDateInput" value="${S.escapeHTML(match.date)}" ${isCompleted ? 'disabled' : ''} />
+              </div>
+              <div class="field" style="flex:1;">
+                <label>Hour (0-23)</label>
+                <input class="input" type="number" min="0" max="23" id="slotHourInput" value="${match.hour}" ${isCompleted ? 'disabled' : ''} />
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="saveSlotBtn" ${isCompleted ? 'disabled' : ''}>Save Schedule</button>
+            </div>
+            <div id="slotConflictBanner" class="text-sm" style="margin-top:8px;"></div>
+          </div>
+
           <div class="grid-2">
             <div class="card" style="background:var(--bg-elevated);">
               <h3 class="card-title" style="margin-bottom:10px;">Log Match Event</h3>
@@ -196,6 +223,50 @@
       helpers.rerender();
     });
 
+    const slotTurf = container.querySelector('#slotTurfSelect');
+    const slotDate = container.querySelector('#slotDateInput');
+    const slotHour = container.querySelector('#slotHourInput');
+    const saveSlotBtn = container.querySelector('#saveSlotBtn');
+    const conflictBanner = container.querySelector('#slotConflictBanner');
+
+    async function runConflictCheck() {
+      if (!slotTurf || !slotDate || !slotHour || !saveSlotBtn || !conflictBanner) return;
+      try {
+        const res = await S.checkMatchConflict({
+          turfId: slotTurf.value,
+          date: slotDate.value,
+          hour: Number(slotHour.value),
+          excludeMatchId: match.id
+        });
+        if (res?.conflict) {
+          conflictBanner.innerHTML = `<span class="badge badge-live">${S.escapeHTML(res.message)}</span>`;
+          saveSlotBtn.disabled = true;
+        } else {
+          conflictBanner.innerHTML = '<span class="badge badge-offpeak">Slot Available</span>';
+          saveSlotBtn.disabled = isCompleted;
+        }
+      } catch (err) {
+        conflictBanner.innerHTML = `<span class="badge badge-live">${S.escapeHTML(err?.message || 'Unable to verify slot.')}</span>`;
+        saveSlotBtn.disabled = true;
+      }
+    }
+
+    if (slotTurf && slotDate && slotHour && saveSlotBtn) {
+      [slotTurf, slotDate, slotHour].forEach((el) => el.addEventListener('change', runConflictCheck));
+      saveSlotBtn.addEventListener('click', async () => {
+        try {
+          await S.updateMatchSchedule(match.id, {
+            turfId: slotTurf.value,
+            date: slotDate.value,
+            hour: Number(slotHour.value)
+          });
+          helpers.toast('Match schedule updated!');
+        } catch (err) {
+          helpers.toast(err?.message || 'Schedule conflict detected.', 'error');
+        }
+      });
+    }
+
     container.querySelectorAll('[data-score]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const [side, deltaStr] = btn.dataset.score.split(':');
@@ -262,6 +333,123 @@
       S.finalizeMatch(match.id, match.teamB);
       helpers.closeModal();
       helpers.toast(`${match.teamB} advances via shootout!`);
+    });
+  }
+
+  function renderTeamApprovals(container, helpers) {
+    const state = S.getState();
+    const trn = state.tournament;
+    const teams = trn.registeredTeams || [];
+    const pendingCount = teams.filter((t) => t.status === 'pending').length;
+    const approvedCount = teams.filter((t) => t.status === 'approved').length;
+    const rejectedCount = teams.filter((t) => t.status === 'rejected').length;
+
+    container.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Pending Team Approvals</h2>
+            <p class="card-sub">${S.escapeHTML(trn.name)} • Review registrations, verify entry payments, and approve eligible teams.</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <span class="badge badge-booked">Pending: ${pendingCount}</span>
+            <span class="badge badge-offpeak">Approved: ${approvedCount}</span>
+            <span class="badge badge-live">Rejected: ${rejectedCount}</span>
+          </div>
+        </div>
+
+        ${
+          teams.length === 0
+            ? '<div class="muted text-sm" style="padding:16px 0;">No team registrations in the approval queue yet.</div>'
+            : `<div style="display:flex; flex-direction:column; gap:10px;">
+                ${teams
+                  .map((t) => {
+                    const teamId = t._id || t.id;
+                    const regDate = t.createdAt ? new Date(t.createdAt).toLocaleDateString() : 'N/A';
+                    const statusBadge =
+                      t.status === 'approved'
+                        ? 'badge-offpeak'
+                        : t.status === 'rejected'
+                          ? 'badge-live'
+                          : 'badge-booked';
+                    return `
+                      <div class="card" style="background:var(--bg-elevated); padding:12px 14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+                        <div>
+                          <div style="font-weight:700; font-size:15px;">${S.escapeHTML(t.teamName)}</div>
+                          <div class="text-sm muted">Captain: ${S.escapeHTML(t.captain)} • Registered: ${S.escapeHTML(regDate)}</div>
+                          <div style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap;">
+                            <span class="badge ${t.paidEntry ? 'badge-offpeak' : 'badge-booked'}">${t.paidEntry ? 'Entry Paid' : 'Payment Unverified'}</span>
+                            <span class="badge ${statusBadge}">${S.escapeHTML(t.status.toUpperCase())}</span>
+                          </div>
+                        </div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                          <button class="btn btn-ghost btn-sm" data-team-detail="${S.escapeHTML(teamId)}">View Details</button>
+                          <button class="btn btn-ghost btn-sm" data-team-paid="${S.escapeHTML(teamId)}" data-paid="${t.paidEntry ? '1' : '0'}">${t.paidEntry ? 'Mark Unpaid' : 'Verify Payment'}</button>
+                          <button class="btn btn-primary btn-sm" data-team-approve="${S.escapeHTML(teamId)}" ${t.status === 'approved' ? 'disabled' : ''}>Approve</button>
+                          <button class="btn btn-danger btn-sm" data-team-reject="${S.escapeHTML(teamId)}" ${t.status === 'rejected' ? 'disabled' : ''}>Reject</button>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>`
+        }
+      </div>
+    `;
+
+    container.querySelectorAll('[data-team-approve]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          await S.updateTeamApproval(trn.id, btn.dataset.teamApprove, 'approved');
+          helpers.toast('Team approved and eligible for bracket!');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to approve team.', 'error');
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-team-reject]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!window.confirm('Are you sure you want to reject this team registration?')) return;
+        try {
+          await S.updateTeamApproval(trn.id, btn.dataset.teamReject, 'rejected');
+          helpers.toast('Team registration rejected.');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to reject team.', 'error');
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-team-paid]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const nextPaid = btn.dataset.paid !== '1';
+        try {
+          await S.updateTeamApproval(trn.id, btn.dataset.teamPaid, undefined, nextPaid);
+          helpers.toast(nextPaid ? 'Entry payment verified.' : 'Entry payment marked unpaid.');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to update payment status.', 'error');
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-team-detail]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const team = teams.find((t) => (t._id || t.id) === btn.dataset.teamDetail);
+        if (!team) return;
+        helpers.openModal(`
+          <div class="modal-head">
+            <h3 class="card-title">${S.escapeHTML(team.teamName)}</h3>
+            <button class="btn btn-ghost btn-sm" data-close-modal>Close</button>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:8px; margin-top:12px;">
+            <div><strong>Captain:</strong> ${S.escapeHTML(team.captain)}</div>
+            <div><strong>Approval Status:</strong> ${S.escapeHTML(team.status.toUpperCase())}</div>
+            <div><strong>Entry Payment:</strong> ${team.paidEntry ? 'Paid & Verified' : 'Unverified / Unpaid'}</div>
+            <div><strong>Registered At:</strong> ${team.createdAt ? new Date(team.createdAt).toLocaleString() : 'N/A'}</div>
+            <div><strong>Last Updated:</strong> ${team.updatedAt ? new Date(team.updatedAt).toLocaleString() : 'N/A'}</div>
+          </div>
+        `);
+      });
     });
   }
 
@@ -358,10 +546,6 @@
   function renderBracketGenerator(container, helpers) {
     const state = S.getState();
     const trn = state.tournament;
-    const isCricket =
-      trn.rulebook?.scoringType === 'runs' ||
-      (!trn.rulebook?.scoringType && String(trn.sport || '').toLowerCase().includes('cricket'));
-    const scoringType = isCricket ? 'runs' : 'goals';
 
     const roundsMap = new Map();
     trn.matches.forEach((m) => {
@@ -381,7 +565,11 @@
               <div class="match-box ${m.status === 'live' ? 'live' : ''}">
                 <div class="match-head">
                   <span>Match #${m.matchNo} • ${S.formatHour(m.hour)}</span>
-                  <button class="btn btn-ghost btn-sm" style="padding:2px 7px; font-size:11px;" data-jump-match="${m.id}">Score</button>
+                  ${
+                    m.teamA === 'BYE' || m.teamB === 'BYE'
+                      ? '<span class="badge badge-offpeak" style="font-size:10px;">BYE • Auto-Advance</span>'
+                      : `<button class="btn btn-ghost btn-sm" style="padding:2px 7px; font-size:11px;" data-jump-match="${m.id}">Score</button>`
+                  }
                 </div>
                 <div class="team-line ${m.winner === m.teamA ? 'winner' : ''}">
                   <span>${S.escapeHTML(m.teamA)}</span>
@@ -426,6 +614,7 @@
             <div class="field">
               <label>Bracket Size</label>
               <select class="select" id="trnFormatSelect">
+                <option value="16" ${trn.format === 16 ? 'selected' : ''}>16-Team Mega Knockout</option>
                 <option value="8" ${trn.format === 8 ? 'selected' : ''}>8-Team Knockout</option>
                 <option value="4" ${trn.format === 4 ? 'selected' : ''}>4-Team Knockout</option>
               </select>
@@ -481,6 +670,58 @@
             <button type="submit" class="btn btn-violet">Generate New Bracket &amp; Reserve Turf Slots</button>
           </div>
         </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Group Stage + Knockout Hybrid</h2>
+            <p class="card-sub">Configure round-robin groups, track live standings, and qualify top teams into the knockout bracket.</p>
+          </div>
+          ${trn.hybridConfig?.enabled ? '<span class="badge badge-live">Hybrid Active</span>' : ''}
+        </div>
+        <div class="field-row" style="margin-bottom:12px;">
+          <div class="field" style="flex:1;">
+            <label>Number of Groups</label>
+            <select class="select" id="hybridGroupCount">
+              <option value="2" ${(trn.hybridConfig?.groupCount || 2) === 2 ? 'selected' : ''}>2 Groups (A, B)</option>
+              <option value="3" ${trn.hybridConfig?.groupCount === 3 ? 'selected' : ''}>3 Groups (A, B, C)</option>
+              <option value="4" ${trn.hybridConfig?.groupCount === 4 ? 'selected' : ''}>4 Groups (A, B, C, D)</option>
+            </select>
+          </div>
+          <div class="field" style="flex:1;">
+            <label>Qualify Per Group</label>
+            <select class="select" id="hybridQualifyCount">
+              <option value="1" ${trn.hybridConfig?.qualifyPerGroup === 1 ? 'selected' : ''}>Top 1 per group</option>
+              <option value="2" ${(trn.hybridConfig?.qualifyPerGroup || 2) === 2 ? 'selected' : ''}>Top 2 per group</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px;">
+          <button type="button" class="btn btn-primary btn-sm" id="genGroupStageBtn">Generate Group Stage</button>
+          <button type="button" class="btn btn-violet btn-sm" id="qualifyKnockoutBtn" ${!trn.hybridConfig?.enabled ? 'disabled' : ''}>Qualify Top Teams &amp; Generate Knockout</button>
+        </div>
+        ${
+          trn.hybridConfig?.enabled && (trn.hybridConfig.groups || []).length
+            ? `<div class="grid-2" style="gap:12px;">
+                ${trn.hybridConfig.groups
+                  .map(
+                    (g) => `
+                  <div class="card" style="background:var(--bg-elevated); padding:10px 12px;">
+                    <div style="font-weight:700; margin-bottom:6px;">${S.escapeHTML(g.name)}</div>
+                    <div class="text-sm muted">${g.teams.map((t) => S.escapeHTML(t)).join(' • ')}</div>
+                  </div>
+                `
+                  )
+                  .join('')}
+              </div>`
+            : '<div class="text-sm muted">Generate a group stage to view group assignments and standings.</div>'
+        }
+        ${
+          (trn.hybridConfig?.qualifiedTeams || []).length
+            ? `<div style="margin-top:12px;"><strong>Qualified Teams:</strong> ${trn.hybridConfig.qualifiedTeams.map((t) => `<span class="badge badge-offpeak" style="margin-right:4px;">${S.escapeHTML(t)}</span>`).join('')}</div>`
+            : ''
+        }
       </div>
 
       <div class="card">
@@ -549,6 +790,44 @@
       activeMatchId = created.matches[0] ? created.matches[0].id : null;
       helpers.toast(`Generated ${created.format}-team ${created.sport} bracket for ${created.name}!`);
     });
+
+    const genGroupBtn = container.querySelector('#genGroupStageBtn');
+    if (genGroupBtn) {
+      genGroupBtn.addEventListener('click', async () => {
+        try {
+          const rawTeams = container.querySelector('#trnTeamsInput').value.split(/[\n,]+/);
+          await S.generateGroupStage({
+            name: container.querySelector('#trnNameInput').value.trim(),
+            sport: sportSelect.value,
+            turfId: container.querySelector('#trnTurfSelect').value,
+            date: container.querySelector('#trnDateInput').value,
+            rulebook: {
+              halfDuration: Number(halfDurationInput.value),
+              maxSquadSize: Number(maxSquadSizeInput.value),
+              scoringType: scoringTypeSelect.value
+            },
+            teams: rawTeams,
+            groupCount: Number(container.querySelector('#hybridGroupCount').value),
+            qualifyPerGroup: Number(container.querySelector('#hybridQualifyCount').value)
+          });
+          helpers.toast('Group stage fixtures generated!');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to generate group stage.', 'error');
+        }
+      });
+    }
+
+    const qualifyBtn = container.querySelector('#qualifyKnockoutBtn');
+    if (qualifyBtn) {
+      qualifyBtn.addEventListener('click', async () => {
+        try {
+          await S.qualifyAndGenerateKnockout();
+          helpers.toast('Qualified teams advanced to knockout bracket!');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to qualify teams.', 'error');
+        }
+      });
+    }
 
     container.querySelectorAll('[data-jump-match]').forEach((btn) => {
       btn.addEventListener('click', () => {
