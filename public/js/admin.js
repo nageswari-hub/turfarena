@@ -486,6 +486,44 @@
       <div class="card">
         <div class="card-header">
           <div>
+            <h2 class="card-title">Bulk Slot Approval Request</h2>
+            <p class="card-sub">Request turf owner approval for multiple tournament slots at once.</p>
+          </div>
+        </div>
+        <div class="field-row" style="margin-bottom:10px;">
+          <div class="field" style="flex:2;">
+            <label>Hours (comma-separated, 0-23)</label>
+            <input class="input" id="bulkSlotHoursInput" placeholder="18, 19, 20" value="18, 19, 20" />
+          </div>
+          <div class="field" style="flex:2;">
+            <label>Note for Owner</label>
+            <input class="input" id="bulkSlotNoteInput" placeholder="Knockout stage evening slots" />
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <button type="button" class="btn btn-primary btn-sm" id="submitBulkSlotBtn">Request Owner Approval</button>
+          </div>
+        </div>
+        ${
+          (trn.bulkSlotRequests || []).length
+            ? `<div style="display:flex; flex-direction:column; gap:6px; margin-top:8px;">
+                ${trn.bulkSlotRequests
+                  .map(
+                    (r) => `
+                  <div class="text-sm" style="display:flex; justify-content:space-between; align-items:center; padding:6px 10px; background:var(--bg-elevated); border-radius:6px;">
+                    <span>${S.escapeHTML(S.getTurf(r.turfId).name.split('—')[0].trim())} • ${r.slots.map((s) => `${s.date} ${s.hour}:00`).join(', ')}</span>
+                    <span class="badge ${r.status === 'approved' ? 'badge-offpeak' : r.status === 'rejected' ? 'badge-live' : 'badge-booked'}">${S.escapeHTML(r.status.toUpperCase())}</span>
+                  </div>
+                `
+                  )
+                  .join('')}
+              </div>`
+            : '<div class="text-sm muted">No bulk slot requests submitted yet.</div>'
+        }
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
             <h2 class="card-title">Generated Bracket Preview</h2>
             <p class="card-sub">Click "Score" on any fixture to jump directly to its Live Scorecard Console.</p>
           </div>
@@ -549,6 +587,34 @@
       activeMatchId = created.matches[0] ? created.matches[0].id : null;
       helpers.toast(`Generated ${created.format}-team ${created.sport} bracket for ${created.name}!`);
     });
+
+    const bulkBtn = container.querySelector('#submitBulkSlotBtn');
+    if (bulkBtn) {
+      bulkBtn.addEventListener('click', async () => {
+        const hours = container
+          .querySelector('#bulkSlotHoursInput')
+          .value.split(',')
+          .map((h) => Number(h.trim()))
+          .filter((h) => Number.isInteger(h) && h >= 0 && h <= 23);
+        const date = container.querySelector('#trnDateInput').value;
+        const turfId = container.querySelector('#trnTurfSelect').value;
+        const note = container.querySelector('#bulkSlotNoteInput').value.trim();
+        if (!hours.length) {
+          helpers.toast('Enter at least one valid hour (0-23).', 'error');
+          return;
+        }
+        try {
+          await S.requestBulkSlots({
+            turfId,
+            slots: hours.map((hour) => ({ date, hour })),
+            note
+          });
+          helpers.toast('Bulk slot approval request sent to turf owner!');
+        } catch (err) {
+          helpers.toast(err?.message || 'Failed to submit bulk slot request.', 'error');
+        }
+      });
+    }
 
     container.querySelectorAll('[data-jump-match]').forEach((btn) => {
       btn.addEventListener('click', () => {

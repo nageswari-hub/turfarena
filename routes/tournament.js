@@ -434,4 +434,65 @@ router.put('/:id/seeds', async (req, res, next) => {
   }
 });
 
+router.post('/bulk-slot-requests', async (req, res, next) => {
+  try {
+    const { turfId, slots, note } = req.body;
+    if (!turfId || !Array.isArray(slots) || slots.length === 0) {
+      return res.status(400).json({ error: 'turfId and a non-empty slots array are required.' });
+    }
+
+    const normalizedSlots = slots.map((s) => ({
+      date: String(s.date || '').trim(),
+      hour: Number(s.hour)
+    }));
+    for (const s of normalizedSlots) {
+      if (!s.date || !Number.isInteger(s.hour) || s.hour < 0 || s.hour > 23) {
+        return res.status(400).json({ error: 'Each slot must have a valid date and hour (0-23).' });
+      }
+    }
+
+    const tournament = await Tournament.findOne({});
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+
+    const duplicatePending = (tournament.bulkSlotRequests || []).some(
+      (r) =>
+        r.status === 'pending' &&
+        r.turfId === turfId &&
+        r.slots.some((rs) => normalizedSlots.some((ns) => ns.date === rs.date && ns.hour === rs.hour))
+    );
+    if (duplicatePending) {
+      return res.status(409).json({ error: 'A pending bulk approval request already exists for one or more of these slots.' });
+    }
+
+    for (const s of normalizedSlots) {
+      const existingBooking = await Booking.findOne({
+        turfId,
+        date: s.date,
+        hour: s.hour,
+        status: { $ne: 'cancelled' }
+      });
+      if (existingBooking) {
+        return res.status(409).json({
+          error: `Slot ${s.date} at ${s.hour}:00 conflicts with an existing booking.`
+        });
+      }
+    }
+
+    tournament.bulkSlotRequests.push({
+      turfId,
+      slots: normalizedSlots,
+      status: 'pending',
+      requestedBy: req.user?.email || 'admin',
+      note: String(note || '')
+    });
+    await tournament.save();
+
+    const created = tournament.bulkSlotRequests[tournament.bulkSlotRequests.length - 1];
+    const state = await getHydratedState();
+    res.status(201).json({ request: created, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;

@@ -78,6 +78,23 @@ const tournamentSchema = new mongoose.Schema(
     },
     teams: [{ type: String }],
     registeredTeams: [registeredTeamSchema],
+    bulkSlotRequests: [
+      {
+        turfId: { type: String, required: true },
+        slots: [
+          {
+            _id: false,
+            date: { type: String, required: true },
+            hour: { type: Number, required: true, min: 0, max: 23 }
+          }
+        ],
+        status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
+        requestedBy: { type: String, default: 'admin' },
+        decidedBy: { type: String, default: null },
+        decidedAt: { type: Date, default: null },
+        note: { type: String, default: '' }
+      }
+    ],
     matches: [matchSchema]
   },
   { timestamps: true }

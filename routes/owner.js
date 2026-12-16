@@ -261,4 +261,73 @@ router.post('/rain-window', async (req, res, next) => {
   }
 });
 
+const Tournament = require('../models/Tournament');
+
+router.get('/bulk-slot-requests', async (req, res, next) => {
+  try {
+    const tournament = await Tournament.findOne({});
+    res.json({ requests: tournament?.bulkSlotRequests || [] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/bulk-slot-requests/:requestId', async (req, res, next) => {
+  try {
+    const { status } = req.body;
+    if (!['approved', 'rejected'].includes(status)) {
+      return res.status(400).json({ error: 'status must be "approved" or "rejected".' });
+    }
+
+    const tournament = await Tournament.findOne({});
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+
+    const reqDoc = tournament.bulkSlotRequests.id(req.params.requestId);
+    if (!reqDoc) return res.status(404).json({ error: 'Bulk slot request not found' });
+    if (reqDoc.status !== 'pending') {
+      return res.status(409).json({ error: `Request has already been ${reqDoc.status}.` });
+    }
+
+    if (status === 'approved') {
+      for (const s of reqDoc.slots) {
+        const conflict = await Booking.findOne({
+          turfId: reqDoc.turfId,
+          date: s.date,
+          hour: s.hour,
+          status: { $ne: 'cancelled' }
+        });
+        if (conflict) {
+          return res.status(409).json({
+            error: `Cannot approve: slot ${s.date} at ${s.hour}:00 conflicts with an existing confirmed booking.`
+          });
+        }
+      }
+
+      for (const s of reqDoc.slots) {
+        await Booking.create({
+          id: `BK-BLK-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          turfId: reqDoc.turfId,
+          date: s.date,
+          hour: s.hour,
+          teamName: tournament.name || 'Tournament Bulk Slot',
+          userEmail: req.user?.email || 'owner@turfarena.local',
+          status: 'confirmed',
+          paymentMode: 'tournament',
+          totalAmount: 0
+        });
+      }
+    }
+
+    reqDoc.status = status;
+    reqDoc.decidedBy = req.user?.email || 'owner';
+    reqDoc.decidedAt = new Date();
+    await tournament.save();
+
+    const state = await getHydratedState();
+    res.json({ request: reqDoc, state });
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;
