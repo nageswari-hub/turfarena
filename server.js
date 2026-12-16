@@ -23,9 +23,12 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.use('/api', stateRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/pay', payRoutes);
+app.use('/api/players', authMiddleware, require('./routes/players'));
 app.use('/api/bookings', authMiddleware, bookingRoutes);
+app.use('/api/teams', authMiddleware, require('./routes/teams'));
 app.use('/api/owner', authMiddleware, requireRole('owner'), ownerRoutes);
 app.use('/api/tournament', authMiddleware, requireRole('admin'), tournamentRoutes);
+app.use('/api/tournaments', authMiddleware, requireRole('admin'), tournamentRoutes);
 
 app.use((err, req, res, next) => {
   console.error('API Error:', err);

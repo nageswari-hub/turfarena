@@ -308,6 +308,7 @@ button, input, select, textarea {
 }
 
 .user-badge {
+  cursor: pointer;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -859,6 +860,23 @@ th {
   border-radius: 16px;
   padding: 22px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+
+.modal-backdrop.profile-open {
+  padding: 0;
+  justify-items: end;
+}
+
+.profile-open .modal-card {
+  width: min(420px, 100%);
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+}
+
+#profileForm {
+  display: grid;
+  gap: 16px;
 }
 
 .modal-header {
