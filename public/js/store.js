@@ -1063,6 +1063,14 @@
     return state.tournament;
   }
 
+  function generateGroupStage(payload) {
+    return syncApi('/api/tournament/generate-groups', 'POST', payload);
+  }
+
+  function qualifyAndGenerateKnockout() {
+    return syncApi('/api/tournament/qualify-knockout', 'POST', {});
+  }
+
   function updateTeamApproval(tournamentId, teamId, status, paidEntry) {
     const list = state.tournament.registeredTeams || [];
     const team = list.find((t) => t._id === teamId || t.id === teamId);
@@ -1396,6 +1404,8 @@
     getOperatingHours,
     updateRules,
     generateBracket,
+    generateGroupStage,
+    qualifyAndGenerateKnockout,
     updateTeamApproval,
     updateTeamSeeds,
     updateMatchScore,
