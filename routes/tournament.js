@@ -108,7 +108,7 @@ router.post('/generate', async (req, res, next) => {
           roundLabel: 'Semifinals',
           matchNo: 1,
           teamA: pool[0],
-          teamB: pool[1],
+          teamB: pool[3],
           scoreA: 0,
           scoreB: 0,
           status: 'scheduled',
@@ -125,8 +125,8 @@ router.post('/generate', async (req, res, next) => {
           round: 1,
           roundLabel: 'Semifinals',
           matchNo: 2,
-          teamA: pool[2],
-          teamB: pool[3],
+          teamA: pool[1],
+          teamB: pool[2],
           scoreA: 0,
           scoreB: 0,
           status: 'scheduled',
@@ -159,14 +159,20 @@ router.post('/generate', async (req, res, next) => {
       );
     } else {
       const qfHours = [15, 16, 17, 18];
+      const qfPairs = [
+        [pool[0], pool[7]],
+        [pool[3], pool[4]],
+        [pool[1], pool[6]],
+        [pool[2], pool[5]]
+      ];
       for (let i = 0; i < 4; i++) {
         matches.push({
           id: `M-QF${i + 1}`,
           round: 1,
           roundLabel: 'Quarterfinals',
           matchNo: i + 1,
-          teamA: pool[i * 2],
-          teamB: pool[i * 2 + 1],
+          teamA: qfPairs[i][0],
+          teamB: qfPairs[i][1],
           scoreA: 0,
           scoreB: 0,
           status: 'scheduled',
