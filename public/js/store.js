@@ -987,6 +987,14 @@
     return state.tournament;
   }
 
+  function generateGroupStage(payload) {
+    return syncApi('/api/tournament/generate-groups', 'POST', payload);
+  }
+
+  function qualifyAndGenerateKnockout() {
+    return syncApi('/api/tournament/qualify-knockout', 'POST', {});
+  }
+
   function updateTeamSeeds(tournamentId, orderedTeams) {
     const list = state.tournament.registeredTeams || [];
     const seedMap = new Map(orderedTeams.map((e) => [String(e.teamId), e.seedRank]));
@@ -1305,6 +1313,8 @@
     getOperatingHours,
     updateRules,
     generateBracket,
+    generateGroupStage,
+    qualifyAndGenerateKnockout,
     updateTeamSeeds,
     updateMatchScore,
     setMatchStatus,
